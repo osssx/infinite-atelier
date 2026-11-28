@@ -62,6 +62,21 @@ describe("shared anchored @ image and / Skill menu placement", () => {
         expect(result.bottom).toBe(226);
         expect(result.maxHeight).toBe(224);
     });
+    it("keeps a long list within the viewport even if the caret bounds are temporarily outside it", () => {
+        const short = { width: 900, height: 160 };
+        const belowScreen = anchoredMentionMenuPlacement(
+            { left: 700, top: 760, bottom: 780 }, short, { width: 256, count: 40 },
+        );
+        expect(belowScreen.bottom).toBe(14);
+        expect(belowScreen.maxHeight).toBe(138);
+        expect(short.height - belowScreen.bottom! - belowScreen.maxHeight).toBe(8);
+        const aboveScreen = anchoredMentionMenuPlacement(
+            { left: 100, top: -80, bottom: -60 }, short, { width: 256, count: 40 },
+        );
+        expect(aboveScreen.top).toBe(14);
+        expect(aboveScreen.maxHeight).toBe(138);
+        expect(aboveScreen.top! + aboveScreen.maxHeight).toBe(152);
+    });
     it("remains within a short viewport without shifting relative to zoomed canvas coordinates", () => {
         const result = anchoredMentionMenuPlacement(
             { left: -100, top: 55, bottom: 73 }, { width: 220, height: 125 }, { width: 256, count: 1 },

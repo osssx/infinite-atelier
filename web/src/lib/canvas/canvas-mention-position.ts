@@ -38,18 +38,22 @@ export function anchoredMentionMenuPlacement(
         ? (options.rowHeight ?? 48) * options.count + (options.chromeHeight ?? 10)
         : 42;
     const preferredHeight = Math.min(cap, naturalHeight);
+    // Caret bounds can be stale or temporarily outside a resized viewport.
+    // Clamp both edges before choosing a side so the complete scrollport always fits.
+    const top = Math.max(margin, Math.min(anchor.top, screen.height - margin));
+    const bottom = Math.max(top, Math.min(anchor.bottom, screen.height - margin));
+    const clampedAnchor = { left: anchor.left, top, bottom };
     const placement = canvasMentionPosition(
-        anchor, screen, { width: options.width, maxHeight: preferredHeight }, gap, margin,
+        clampedAnchor, screen, { width: options.width, maxHeight: preferredHeight }, gap, margin,
     );
-    const above = placement.top + placement.maxHeight <= anchor.top - gap;
-    const available = above
-        ? Math.max(0, anchor.top - margin - gap)
-        : Math.max(0, screen.height - margin - anchor.bottom - gap);
+    const above = Math.max(0, top - margin - gap);
+    const below = Math.max(0, screen.height - margin - bottom - gap);
+    const openAbove = below < preferredHeight && above > below;
     return {
         left: placement.left,
         width: placement.width,
-        maxHeight: Math.min(cap, available),
-        ...(above ? { bottom: Math.max(margin, screen.height - anchor.top + gap) } : { top: placement.top }),
+        maxHeight: Math.min(cap, openAbove ? above : below),
+        ...(openAbove ? { bottom: screen.height - top + gap } : { top: placement.top }),
     };
 }
 

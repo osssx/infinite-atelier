@@ -253,7 +253,7 @@ export function CanvasPromptChipInput({ value, references, referenceSerializatio
                 onBlur={() => window.setTimeout(closeMention, 120)}
             />
             {mention?.kind === "reference" && candidates.length ? (
-                <MentionMenu rect={mention.rect} references={candidates} activeIndex={Math.min(activeIndex, candidates.length - 1)} theme={theme} onSelect={insertReference} />
+                <MentionMenu rect={mention.rect} query={mention.query} references={candidates} activeIndex={Math.min(activeIndex, candidates.length - 1)} theme={theme} onSelect={insertReference} />
             ) : null}
             {mention?.kind === "skill" ? <SkillSlashMenu rect={mention.rect} entries={skillCandidates} activeIndex={Math.min(activeIndex, Math.max(0, skillCandidates.length - 1))} theme={theme} onSelect={insertSkill} /> : null}
             {imagePreview ? <Image src={imagePreview} alt={i18n.t("canvas.composer.imagePreview")} style={{ display: "none" }} preview={{ visible: true, src: imagePreview, onVisibleChange: (visible) => !visible && setImagePreview(null) }} /> : null}
@@ -261,14 +261,31 @@ export function CanvasPromptChipInput({ value, references, referenceSerializatio
     );
 }
 
-function MentionMenu({ rect, references, activeIndex, theme, onSelect }: { rect: DOMRect | null; references: CanvasResourceReference[]; activeIndex: number; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onSelect: (reference: CanvasResourceReference) => void }) {
+function MentionMenu({ rect, query, references, activeIndex, theme, onSelect }: { rect: DOMRect | null; query: string; references: CanvasResourceReference[]; activeIndex: number; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onSelect: (reference: CanvasResourceReference) => void }) {
     const selectedRef = useRef(false);
     const activeItemRef = useRef<HTMLButtonElement | null>(null);
-    const menuRef = useRef<HTMLDivElement | null>(null);
+    const listRef = useRef<HTMLDivElement | null>(null);
+    const [viewport, setViewport] = useState(() => ({
+        width: window.innerWidth, height: window.innerHeight,
+    }));
+    const [anchor, setAnchor] = useState(rect);
+    const activeReferenceId = references[activeIndex]?.id;
 
+    useEffect(() => { setAnchor(rect); }, [rect]);
     useEffect(() => {
-        keepMentionOptionVisible(menuRef.current, activeItemRef.current);
-    }, [activeIndex, references]);
+        const resize = () => {
+            setViewport({ width: window.innerWidth, height: window.innerHeight });
+            setAnchor(caretRect() || rect);
+        };
+        window.addEventListener("resize", resize);
+        return () => window.removeEventListener("resize", resize);
+    }, [rect]);
+    useEffect(() => {
+        if (listRef.current) listRef.current.scrollTop = 0;
+    }, [query]);
+    useEffect(() => {
+        keepMentionOptionVisible(listRef.current, activeItemRef.current);
+    }, [activeIndex, activeReferenceId, viewport, query]);
 
     const selectReference = (reference: CanvasResourceReference) => {
         if (selectedRef.current) return;
@@ -278,45 +295,61 @@ function MentionMenu({ rect, references, activeIndex, theme, onSelect }: { rect:
 
     const stopCanvasInteraction = (event: PointerEvent | MouseEvent) => event.stopPropagation();
 
-    const placement = anchoredMentionMenuPlacement(rect || new DOMRect(16, 16, 0, 0),
-        { width: window.innerWidth, height: window.innerHeight },
+    const placement = anchoredMentionMenuPlacement(anchor || new DOMRect(16, 16, 0, 0),
+        viewport,
         { width: 256, count: references.length });
 
     return createPortal(
         <div
             data-canvas-resource-mention-menu="true"
-            ref={menuRef}
-            className="fixed z-[1200] overflow-y-auto rounded-xl border p-1 shadow-2xl backdrop-blur-md"
-            style={{ ...placement, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+            data-canvas-no-zoom
+            className="z-[1200] rounded-xl border shadow-2xl backdrop-blur-md"
+            style={{ ...placement, position: "fixed", boxSizing: "border-box", overflow: "hidden", background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             onPointerDown={stopCanvasInteraction}
             onMouseDown={stopCanvasInteraction}
+            onWheel={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
-            {references.map((reference, index) => (
-                <button
-                    key={reference.id}
-                    ref={index === activeIndex ? activeItemRef : undefined}
-                    type="button"
-                    className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition"
-                    style={{ background: index === activeIndex ? theme.toolbar.activeBg : "transparent", color: index === activeIndex ? theme.toolbar.activeText : theme.node.text }}
-                    onPointerDown={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        selectReference(reference);
-                    }}
-                    onClick={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        selectReference(reference);
-                    }}
-                >
-                    <ReferencePreview reference={reference} />
-                    <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{reference.label}</span>
-                        <span className="block truncate opacity-65">{reference.text || reference.title}</span>
-                    </span>
-                </button>
-            ))}
+            <div
+                ref={listRef}
+                data-canvas-resource-mention-scroll="true"
+                className="p-1"
+                style={{
+                    boxSizing: "border-box",
+                    maxHeight: Math.max(0, placement.maxHeight - 2),
+                    overflowY: "auto",
+                    overflowX: "hidden",
+                    overscrollBehavior: "contain",
+                }}
+            >
+                {references.map((reference, index) => (
+                    <button
+                        key={reference.id}
+                        ref={index === activeIndex ? activeItemRef : undefined}
+                        type="button"
+                        className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition"
+                        style={{ background: index === activeIndex ? theme.toolbar.activeBg : "transparent", color: index === activeIndex ? theme.toolbar.activeText : theme.node.text }}
+                        onPointerDown={(event) => {
+                            // A touch gesture must be able to scroll instead of selecting on contact.
+                            if (event.pointerType === "touch") return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            selectReference(reference);
+                        }}
+                        onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            selectReference(reference);
+                        }}
+                    >
+                        <ReferencePreview reference={reference} />
+                        <span className="min-w-0 flex-1">
+                            <span className="block font-medium">{reference.label}</span>
+                            <span className="block truncate opacity-65">{reference.text || reference.title}</span>
+                        </span>
+                    </button>
+                ))}
+            </div>
         </div>,
         document.body,
     );

@@ -914,6 +914,55 @@ describe("P2 assistant confirmation boundary",()=>{
    expect(editor.querySelector('[data-ref-label^="@[node:img-01"]')).toBeTruthy();
   }finally{rangeRect.mockRestore();glyphRects.mockRestore();}
  });
+ it("keeps many @ candidates in a viewport-bounded independent scrollport and allows selecting the first",async()=>{
+  const references:CanvasResourceReference[]=Array.from({length:40},(_,index)=>({
+   id:"img-"+index,nodeId:"img-"+index,kind:"image",label:"参考图"+index,
+   title:"图片"+index,active:true
+  }));
+  const caret=new DOMRect(460,window.innerHeight-60,0,18);
+  const rangeRect=vi.spyOn(Range.prototype,"getBoundingClientRect").mockReturnValue(caret);
+  try{
+   const fixture=setup([],references);
+   await act(async()=>{root!.render(createElement(fixture.Harness));await Promise.resolve();});
+   const editor=container!.querySelector<HTMLElement>('[aria-label="向 AI 助手发送消息"]')!;
+   await act(async()=>{
+    editor.focus();editor.textContent="@";
+    const range=document.createRange();
+    range.selectNodeContents(editor);range.collapse(false);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    editor.dispatchEvent(new Event("input",{bubbles:true}));
+   });
+   const menu=document.body.querySelector<HTMLElement>('[data-canvas-resource-mention-menu="true"]')!;
+   const list=menu.querySelector<HTMLElement>('[data-canvas-resource-mention-scroll="true"]')!;
+   expect(menu.style.position).toBe("fixed");
+   expect(menu.style.bottom).toBe("66px");
+   expect(menu.style.maxHeight).toBe("224px");
+   expect(menu.style.overflow).toBe("hidden");
+   expect(list.style.maxHeight).toBe("222px");
+   expect(list.style.overflowY).toBe("auto");
+   expect(list.style.overscrollBehavior).toBe("contain");
+   expect(list.querySelectorAll("button")).toHaveLength(40);
+   expect(list.scrollTop).toBe(0);
+   const first=list.querySelector<HTMLButtonElement>("button")!;
+   const wheel=new WheelEvent("wheel",{bubbles:true,cancelable:true,deltaY:120});
+   const bubble=vi.fn();
+   window.addEventListener("wheel",bubble);
+   try{
+    await act(async()=>{list.dispatchEvent(wheel);});
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(bubble).not.toHaveBeenCalled();
+   }finally{window.removeEventListener("wheel",bubble);}
+   // Simulate list scrolling in a DOM test without layout; a wheel gesture must not close it.
+   list.scrollTop=480;
+   await act(async()=>{list.dispatchEvent(new Event("scroll"));});
+   expect(document.body.contains(menu)).toBe(true);
+   list.scrollTop=0;
+   await act(async()=>{first.click();});
+   expect(editor.querySelector('[data-ref-label^="@[node:img-0"]')).toBeTruthy();
+   expect(document.body.contains(menu)).toBe(false);
+  }finally{rangeRect.mockRestore();}
+ });
  it("assistant sends only selected authorized Skill IDs and version pins",async()=>{
   skillMocks.snapshot.mockResolvedValue({revision:4,skills:[
    {id:"story",name:"分镜编剧",description:"分镜指导",enabled:true,scope:{type:"global"},

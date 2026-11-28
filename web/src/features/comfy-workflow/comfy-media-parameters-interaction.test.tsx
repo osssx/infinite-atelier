@@ -42,18 +42,18 @@ const propElements=(element:unknown,predicate:(props:Record<string,unknown>)=>bo
 });
 
 describe("ComfyMediaParameters component events",()=>{
- it("sets and clears an explicit workflow mode without altering parameters or prompt",()=>{
+ it("hides the generation mode selector and preserves an existing mode during parameter edits",()=>{
   const t={...minimaxH3Ref2VBundledTemplate(),id:"t",revision:"r"};
-  const emitted=vi.fn();const root=ComfyMediaParameters({template:t,binding,config:{} as AiConfig,theme:canvasThemes.light,onChange:emitted,activeMode:"omni_reference"}) as ReactElement;
+  const selected={...binding,mediaMode:"first_last_frame" as const};
+  const emitted=vi.fn();const root=ComfyMediaParameters({template:t,binding:selected,config:{} as AiConfig,theme:canvasThemes.light,onChange:emitted}) as ReactElement;
   const content=(root.type as (props:unknown)=>unknown)(root.props);
-  const modeControl=childrenOf(content).find(el=>(el as ReactElement).type===ComfyGenerationModeControl) as ReactElement;
-  const control=(modeControl.type as (props:unknown)=>unknown)(modeControl.props);
-  const select=childrenOf(control).find(el=>(el as ReactElement).type==="select") as ReactElement;
-  const change=(select.props as {onChange:(e:{target:{value:string}})=>void}).onChange;
-  change({target:{value:"first_last_frame"}});
-  expect(emitted).toHaveBeenLastCalledWith({comfyMediaPreset:{...binding,mediaMode:"first_last_frame"}});
-  change({target:{value:""}});
-  expect(emitted).toHaveBeenLastCalledWith({comfyMediaPreset:binding});
+  expect(childrenOf(content).some(el=>(el as ReactElement).type===ComfyGenerationModeControl)).toBe(false);
+  const field=childrenOf(content).find(el=>(el as ReactElement).type===DirectPortControl&&((el as ReactElement).props as {field:{port:{id:string}}}).field.port.id==="duration") as ReactElement;
+  (field.props as {onSet:(value:number)=>void}).onSet(6);
+  expect(emitted).toHaveBeenLastCalledWith({comfyMediaPreset:{...selected,overrides:{...selected.overrides,duration:6}}});
+  const reset=propElements(content,props=>props.children==="恢复默认"&&typeof props.onClick==="function")[0] as ReactElement;
+  (reset.props as {onClick:()=>void}).onClick();
+  expect(emitted).toHaveBeenLastCalledWith({comfyMediaPreset:{...selected,overrides:{}}});
  });
  it("emits the effective preview ratio with parameter changes and reset in one patch",()=>{
   const t=template("image");t.mediaUseCase!.aspectSync={mode:"ratio",portId:"text"};

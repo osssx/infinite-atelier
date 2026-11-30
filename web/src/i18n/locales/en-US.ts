@@ -828,7 +828,7 @@ export default {
                 text: "Text {{index}}",
             },
         },
-        imageCompare: { hint: "Drag the divider to compare both images", swap: "Swap images", divider: "Image comparison divider", loadError: "Could not load an image. Check the image source and try again." },
+        imageCompare: { hint: "Drag the divider to compare, scroll to zoom, and Shift-drag to pan when zoomed in", swap: "Swap images", divider: "Image comparison divider", zoomIn: "Zoom in", zoomOut: "Zoom out", resetZoom: "Reset zoom (currently {{zoom}}%)", loadError: "Could not load an image. Check the image source and try again." },
         controls: {
             compareImages: "Compare images",
             syncPlay: "Play videos together",

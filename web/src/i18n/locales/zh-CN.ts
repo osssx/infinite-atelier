@@ -827,7 +827,7 @@ export default {
                 text: "文本{{index}}",
             },
         },
-        imageCompare: { hint: "拖动分界线比较两张图片", swap: "交换图片", divider: "图片对比分界线", loadError: "图片加载失败，请检查图片资源后重试。" },
+        imageCompare: { hint: "拖动分界线对比，滚轮缩放，放大后按住 Shift 拖动平移", swap: "交换图片", divider: "图片对比分界线", zoomIn: "放大", zoomOut: "缩小", resetZoom: "重置缩放（当前 {{zoom}}%）", loadError: "图片加载失败，请检查图片资源后重试。" },
         controls: {
             compareImages: "比较图片",
             syncPlay: "同步播放",

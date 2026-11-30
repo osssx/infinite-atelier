@@ -75,6 +75,50 @@ describe("Phase B: ComfyUI API graph and immutable bindings", () => {
         const cycle = graph(); (cycle["10"].inputs as Record<string,unknown>).text=["20",0];
         expect(() => validateComfyApiGraph(cycle)).toThrow(/cycle/);
     });
+    it("imports and binds an exact Unicode ComfyUI name", async () => {
+        const classType = "Minimax H3 图像高清修复 分块";
+        const apiGraph = {
+            "2": {class_type:"LoadImage", inputs:{image:"example.png"}},
+            "20": {class_type:classType, inputs:{"图像":["2",0], "提示词":"保持构图与颜色不变"}},
+            "18": {class_type:"SaveImage", inputs:{images:["20",0]}},
+        };
+        const objectInfo = {
+            LoadImage:{input:{required:{image:["STRING"]}},output:["IMAGE"]},
+            [classType]:{input:{required:{"图像":["IMAGE"], "提示词":["STRING"]}},output:["IMAGE"]},
+            SaveImage:{input:{required:{images:["IMAGE"]}},output:[]},
+        };
+        const draft = templatePayloadFromGraph("H3",apiGraph,objectInfo);
+        draft.ports.push({
+            id:"prompt",label:"提示词",direction:"target",valueKind:"STRING",
+            inputBinding:{mode:"literal",targets:[{nodeId:"20",inputName:"提示词"}]},
+        },{
+            id:"result",label:"Result",direction:"source",valueKind:"IMAGE",
+            outputBinding:{nodeId:"20",outputIndex:0},capture:{kind:"none"},
+        });
+        const version = await createComfyTemplate("h3",draft,objectInfo);
+        expect(version.apiGraph).toEqual(apiGraph);
+        expect(version.ports).toEqual(draft.ports);
+        const { [classType]: _customNode, ...withoutCustomNode } = objectInfo;
+        expect(() => validateComfyApiGraph(apiGraph,withoutCustomNode)).toThrow(/missing ComfyUI class/);
+        const typo = structuredClone(apiGraph);
+        Object.assign(typo["20"].inputs,{"提示词 ": "typo"});
+        expect(() => validateComfyApiGraph(typo,objectInfo)).toThrow(/unknown input 20\.提示词 /);
+    });
+    it.each(["", " ", "__proto__", "constructor", "prototype", "中文\n", "中文/字段", "字".repeat(129)])(
+        "rejects invalid class and input names (%j)", name => {
+            expect(() => validateComfyApiGraph({"20":{class_type:name,inputs:{}}}))
+                .toThrow(/invalid class_type at node 20/);
+            expect(() => validateComfyApiGraph({"20":{class_type:"Custom",inputs:{[name]:1}}}))
+                .toThrow(/invalid input field name at node 20/);
+        },
+    );
+    it("preserves decomposed Unicode, allowed punctuation and the name length boundary", () => {
+        const classType = "Cafe\u0301 H3_:-.二";
+        const field = "字".repeat(128);
+        const raw = {"20":{class_type:classType,inputs:{[field]:1}}};
+        expect(validateComfyApiGraph(raw)).toEqual(raw);
+        expect(() => validateComfyApiGraph({"节点":raw["20"]})).toThrow(/API Format/);
+    });
     it("explicitly rejects legacy media setting mappings instead of dropping them from a revision",()=>{
         const legacy={...payload(),mediaUseCase:{channel:"image",primaryOutputKind:"image",promptPortId:"prompt",
             slots:[],primaryOutputPortId:"output",settings:{imageQuality:"strength"}}};

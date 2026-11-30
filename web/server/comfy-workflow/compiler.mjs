@@ -3,6 +3,7 @@ import { prepareCapture } from "./capture-adapters.mjs";
 import {validCanvasNodeId} from "../canvas-node-id.mjs";
 import {validateComfyMediaContract,resolveMediaCapabilities,validateMediaRequest} from "../../shared/media-capabilities.mjs";
 import {getComfyMediaLoader,resolveComfyMediaLoader} from "../../shared/comfy-media-loaders.mjs";
+import {isComfyName} from "../../shared/comfy-names.mjs";
 
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const fail = (code, status = 422) => { throw Object.assign(new Error(code), { code, status }); };
@@ -73,9 +74,9 @@ export function verifyTemplate(template) {
     }
     const ids = new Set(), claims = new Set();
     for (const [id, node] of Object.entries(apiGraph)) {
-        if (!validId(id) || !validId(node?.class_type) || !object(node?.inputs)) fail("template_graph_invalid");
+        if (!validId(id) || !isComfyName(node?.class_type) || !object(node?.inputs)) fail("template_graph_invalid");
         for (const [input, value] of Object.entries(node.inputs)) {
-            if (!validId(input)) fail("template_input_invalid");
+            if (!isComfyName(input)) fail("template_input_invalid");
             if (isLink(value) && (!has(apiGraph, value[0]) || value[1] < 0)) fail("template_dangling_link");
         }
     }
@@ -148,7 +149,7 @@ function autogrowSlots(selector) {
         typeof template?.prefix==="string" && Number.isInteger(template.max) && template.max>=1 && template.max<=100
             ? Array.from({length:template.max},(_,i)=>template.prefix+i) : null;
     if(!Number.isInteger(min) || min<0 || !names || names.length>100 || min>names.length ||
-        names.some(name=>!validId(name)) || new Set(names).size!==names.length)
+        names.some(name=>!isComfyName(name)) || new Set(names).size!==names.length)
         fail("comfy_autogrow_schema_invalid");
     return {names,min};
 }

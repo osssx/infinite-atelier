@@ -2,6 +2,7 @@ import type { CanvasPortValueKind } from "@/types/canvas";
 import {inspectComfyInputSpec} from "./comfy-input-spec";
 import {getComfyMediaLoader,resolveComfyMediaLoader} from "../../../shared/comfy-media-loaders.mjs";
 import {validateComfyMediaContract} from "../../../shared/media-capabilities.mjs";
+import {isComfyName} from "../../../shared/comfy-names.mjs";
 import type {MediaCapabilities,MediaModeId,MediaRole} from "@/services/media-capabilities";
 
 export type ComfyNode = { class_type: string; inputs: Record<string, unknown>; _meta?: Record<string, unknown> };
@@ -136,7 +137,7 @@ function comfyAutogrowSlots(spec: unknown): { names: string[]; min: number } | n
         (template.max as number) >= 1 && (template.max as number) <= 100
             ? Array.from({ length: template.max as number }, (_, i) => template.prefix + String(i)) : null;
     if (!Number.isInteger(min) || (min as number) < 0 || !names || names.length > 100 ||
-        (min as number) > names.length || names.some((name:unknown) => typeof name !== "string" || !safeId(name)) ||
+        (min as number) > names.length || names.some((name:unknown) => !isComfyName(name)) ||
         new Set(names).size !== names.length) fail("invalid autogrow schema");
     return { names: names as string[], min: min as number };
 }
@@ -165,11 +166,12 @@ export function validateComfyApiGraph(raw: unknown, info?: ComfyObjectInfo): Com
     if (new TextEncoder().encode(JSON.stringify(raw)).length > MAX_PAYLOAD_BYTES) fail("graph too large");
     const graph = raw as ComfyApiGraph;
     for (const [id, node] of Object.entries(graph)) {
-        if (!safeId(id) || !isObject(node) || !isObject(node.inputs) || typeof node.class_type !== "string" || !safeId(node.class_type))
+        if (!safeId(id) || !isObject(node) || !isObject(node.inputs) || typeof node.class_type !== "string")
             fail("invalid node at " + id + "; use Save (API Format), not UI workflow JSON");
+        if (!isComfyName(node.class_type)) fail("invalid class_type at node " + id);
         if (info && !has(info, node.class_type)) fail("missing ComfyUI class: " + node.class_type);
         for (const [key, value] of Object.entries(node.inputs)) {
-            if (!safeId(key)) fail("unsafe input field");
+            if (!isComfyName(key)) fail("invalid input field name at node " + id);
             if (Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && Number.isInteger(value[1])) {
                 if (!has(graph, value[0])) fail("dangling link " + id + "." + key);
                 if (value[1] < 0) fail("invalid output slot");

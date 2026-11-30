@@ -6,6 +6,7 @@ import {randomUUID} from "node:crypto";
 import {tmpdir} from "node:os";
 import {writeTransaction,assertNoRawCredentials} from "./repository.mjs";
 import {verifyTemplate as verifyCompilerTemplate} from "../comfy-workflow/compiler.mjs";
+import {isComfyName} from "../../shared/comfy-names.mjs";
 
 const idRe=/^[A-Za-z0-9_:.-]{1,128}$/, shaRe=/^[a-f0-9]{64}$/;
 const error=(code,statusCode=400)=>Object.assign(Error(code),{code,statusCode});
@@ -95,7 +96,8 @@ export function validateComfyTemplate(template){
  }
  const nodeIds=Object.keys(graph);
  if(nodeIds.some(k=>!idRe.test(k)||!object(graph[k])||
-    !idRe.test(graph[k].class_type)||!object(graph[k].inputs))||
+    !isComfyName(graph[k].class_type)||!object(graph[k].inputs)||
+    Object.keys(graph[k].inputs).some(input=>!isComfyName(input)))||
     !template.ports.some(port=>port?.direction==="source"))
   throw error("comfy_template_invalid");
  const classTypes=[...new Set(nodeIds.map(k=>graph[k].class_type))].sort();

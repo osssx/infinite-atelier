@@ -27,6 +27,37 @@ function fixture(t){
  return {db,app,call};
 }
 
+test("saves and reloads Unicode ComfyUI classes, fields and bindings",async t=>{
+ const {call}=fixture(t),base="/api/v1/comfy/templates",id="h3-upscale";
+ const classType="Minimax H3 图像高清修复 分块";
+ const payload={
+  name:"H3 图像放大",
+  apiGraph:{
+   "2":{class_type:"LoadImage",inputs:{image:"example.png"}},
+   "20":{class_type:classType,inputs:{"图像":["2",0],"提示词":"保持构图与颜色不变"}},
+   "18":{class_type:"SaveImage",inputs:{images:["20",0]}},
+  },
+  ports:[
+   {id:"prompt",label:"提示词",direction:"target",valueKind:"STRING",
+    inputBinding:{mode:"literal",targets:[{nodeId:"20",inputName:"提示词"}]}},
+   {id:"result",label:"Result",direction:"source",valueKind:"IMAGE",
+    outputBinding:{nodeId:"20",outputIndex:0},capture:{kind:"none"}},
+  ],
+  requirements:{classTypes:["LoadImage",classType,"SaveImage"]},
+ };
+ const version=payload=>({id,revision:createHash("sha256").update(JSON.stringify(sort(payload))).digest("hex"),...payload});
+ const original=version(payload);
+ const saved=await call("POST",base,{template:original});
+ assert.equal(saved.statusCode,201,saved.body);
+ const loaded=await call("GET",base+"/"+id+"/"+original.revision);
+ assert.equal(loaded.statusCode,200,loaded.body);
+ assert.deepEqual(loaded.json().template,original);
+
+ const invalid=structuredClone(payload);
+ invalid.apiGraph["20"].inputs["非法/字段"]=1;
+ assert.equal((await call("POST",base,{template:version(invalid)})).statusCode,400);
+});
+
 test("v22 upgrade preserves existing versions, notes survive reopen and repeated installs retain timestamps",async t=>{
  const db=new DatabaseSync(":memory:");t.after(()=>db.close());initializeSchema(db);
  const {createComfyRegistry}=await import("./comfy-registry.mjs");

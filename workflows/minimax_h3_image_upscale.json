@@ -1,0 +1,56 @@
+{
+  "2": {
+    "inputs": {
+      "image": "1000011324-1.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "加载图像",
+      "cnr_id": "comfy-core",
+      "ver": "0.45.6"
+    }
+  },
+  "18": {
+    "inputs": {
+      "filename_prefix": "Minimax-H3高清放大",
+      "images": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "保存图像"
+    }
+  },
+  "20": {
+    "inputs": {
+      "模型": "minimax_h3_image_pruned_w4a8.safetensors",
+      "CLIP": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+      "VAE": "minimax_h3_image_vae_fp16.safetensors",
+      "LoRA": "minimaxh3\\minimax-H3-image-高清放大_GH.safetensors",
+      "LoRA强度": 1,
+      "LoRA2": "无",
+      "LoRA2强度": 1,
+      "提示词": "保持构图与颜色不变，将图像高清还原为惊人的8K画质。",
+      "输出长边": 3072,
+      "分块尺寸": 3072,
+      "视觉编码尺寸": "1280",
+      "种子值": 833914818116436,
+      "步数": 6,
+      "采样器": "lcm",
+      "调度器": "simple",
+      "颜色匹配": "mkl",
+      "释放模型": false,
+      "LoRA数量": 1,
+      "图像": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "Minimax H3 图像高清修复 分块",
+    "_meta": {
+      "title": "Minimax H3 图像高清修复 分块"
+    }
+  }
+}

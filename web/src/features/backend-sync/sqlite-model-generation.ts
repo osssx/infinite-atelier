@@ -1,5 +1,5 @@
 import type {CanvasConnection,CanvasNodeData} from "@/types/canvas";
-import type {BackendJobView} from "@/types/backend-contracts";
+import type {BackendJobView,DramaSketchSource} from "@/types/backend-contracts";
 import {canvasApi} from "./canvas-api";
 import {createSqliteComfyBridge} from "./sqlite-comfy-bridge";
 import type {FrozenArkReference} from "./seedance-frozen-references";
@@ -29,7 +29,7 @@ function normalizeGeminiEndpoint(value:string){
  */
 export async function startSqliteModelGeneration({
  projectId,sourceNodeId,nodes,connections,channelId,channelBaseUrl,provider="openai",task,
- skillAuthorizationId,referenceImages=[],maskImage,beforeSubmit,submitFrozenJob,assistantInitiated,
+ skillAuthorizationId,referenceImages=[],maskImage,beforeSubmit,submitFrozenJob,assistantInitiated,dramaSketch,
  api=canvasApi,bridge=createSqliteComfyBridge({projectId,
   getLocalGraph:()=>({nodes:[...nodes],connections:[...connections]})})
 }:{
@@ -45,6 +45,7 @@ export async function startSqliteModelGeneration({
   messages?:FrozenTextTurn[];stream?:boolean;skills?:{blobId:string};script?:string;writeBack?:boolean};
  beforeSubmit?:()=>void;
  assistantInitiated?:boolean;
+ dramaSketch?:DramaSketchSource;
  submitFrozenJob?:(payload:Record<string,unknown>)=>Promise<BackendJobView>;
  skillAuthorizationId?:string;
  referenceImages?:readonly ReferenceImage[];maskImage?:ReferenceImage;
@@ -110,7 +111,7 @@ export async function startSqliteModelGeneration({
  // Text model requests are explicit per-click submissions; a previous
  // submission_unknown text task cannot block a new request. Non-text media
  // retain the existing active-job guard.
- if(task.kind!=="text")await bridge.assertNoActiveJob(sourceNodeId);
+ if(task.kind!=="text"&&!dramaSketch)await bridge.assertNoActiveJob(sourceNodeId);
  const frozen={nodes:[...nodes],connections:[...connections]};
  const fence=await bridge.saveProjectNow(frozen,sourceNodeId);
  const idempotencyKey=crypto.randomUUID();
@@ -121,6 +122,7 @@ export async function startSqliteModelGeneration({
   expectedProjectRevision:fence.revision,sourceNodeFingerprint:fence.sourceNodeFingerprint,
   idempotencyKey,requestFingerprint:idempotencyKey,executionMode:task.kind==="video"?"poll":"immediate",
   snapshot:{adapterKind:"model",provider,channelId,...(assistantInitiated?{generationOrigin:"assistant"}:{}),
+    ...(dramaSketch?{dramaSketch}:{}),
     sourceNodeType:nodes.find(node=>node.id===sourceNodeId)?.type,
    secretVersionRef:channel.keyVersion,...(endpointBaseUrl?{endpointBaseUrl,endpointFingerprint}:{}),task:{...task,
     ...(images.length?{images}:{}),

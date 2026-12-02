@@ -1,6 +1,8 @@
 /** Wire DTOs for the authoritative local Fastify/SQLite backend. */
 export type JobExecutionMode="immediate"|"stream"|"poll";
 export type JobStatus="queued"|"preparing"|"submitting"|"running"|"collecting"|"succeeded"|"failed"|"cancelled"|"submission_unknown"|"blocked_credential";
+export type DramaSketchFormat="single"|"quad"|"grid";
+export type DramaSketchSource={storyboardNodeId:string;episodeId:string;shotId:string;inputFingerprint:string;format?:DramaSketchFormat};
 export type BackendArtifactKind="image"|"video"|"audio"|"text";
 export type BackendErrorResponse={code:string;message:string;requestId:string;details?:unknown};
 /** The local launcher exchanges a single-use token; never put it in a browser URL. */
@@ -35,7 +37,7 @@ export type BackendJobView={
  id:string;projectId:string|null;targetNodeId?:string|null;status:JobStatus;executionMode:JobExecutionMode;
  createdAt:number;updatedAt:number;upstreamTaskId:string|null;
   attemptId:string|null;submitMarker:string|null;submissionStartedAt:number|null;
-  adapterKind?:"comfy";modelKind?:string;
+  adapterKind?:"comfy";modelKind?:string;isDramaSketch?:boolean;
 };
 export type BackendJobEvent={eventId:number;jobId:string;kind:string;timestamp:number;payload:unknown};
 export type BackendJobsSnapshot={jobs:readonly {id:string;status:JobStatus;executionMode:JobExecutionMode}[];eventCursor:number};

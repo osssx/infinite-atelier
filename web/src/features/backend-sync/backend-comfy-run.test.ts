@@ -11,6 +11,7 @@ import {fingerprintBackendSource,canonicalBackendGraph} from "./backend-source-f
 import {fingerprintSource} from "../../../server/backend/repository.mjs";
 import {registerCanvasPortResolver} from "@/lib/canvas/canvas-ports";
 import type {BackendJobView,BlobUploadResponse} from "@/types/backend-contracts";
+import {dramaSketchComfyOverrides,fingerprintDramaSketch} from "@/features/canvas-assistant/drama-storyboard-sketch";
 
 const workflow:CanvasNodeData={
  id:"wf-1",type:"comfy:workflow",title:"Demo",width:410,height:290,position:{x:10,y:20},
@@ -29,6 +30,31 @@ const expectedJob:BackendJobView={id:"new-job",projectId:"p1",executionMode:"pol
  attemptId:null,submitMarker:null,submissionStartedAt:null};
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v)) as T;
 describe("backend save fence + frozen Comfy submission",()=>{
+ it("freezes a storyboard sketch as one portrait image with shot provenance",async()=>{
+  const target:CanvasNodeData={...workflow,type:"drama:storyboard",metadata:{}};
+  const portrait="2:3 (Portrait Photo)";
+  const imageTemplate:ComfyWorkflowTemplate={...template,ports:[...template.ports,
+   {id:"aspect",label:"Aspect",direction:"target",valueKind:"STRING",
+    inputBinding:{mode:"literal",targets:[{nodeId:"19",inputName:"aspect_ratio"}]},
+    choices:[{label:portrait,value:portrait}]}],
+   mediaUseCase:{channel:"image",primaryOutputKind:"image",primaryOutputPortId:"image",promptPortId:"prompt",slots:[]}};
+  const bridge={state:{status:"connected"},assertNoActiveJob:vi.fn(async()=>{}),assertComfyReady:vi.fn(async()=>{}),
+   saveProjectNow:vi.fn(async()=>({projectId:"p1",revision:1,sourceNodeFingerprint:"v2:source"})),
+   uploadFrozenBlob:vi.fn(async()=>{throw Error("unexpected upload")}),
+   submitFrozenJob:vi.fn(async(_payload:Record<string,unknown>)=>expectedJob)};
+  const prompt="One continuous action in six panels";
+  const dramaSketch={storyboardNodeId:target.id,episodeId:"episode",shotId:"shot",inputFingerprint:await fingerprintDramaSketch(prompt)};
+  await startBackendComfyWorkflowRun({bridge,projectId:"p1",workflowNode:target,nodes:[target],connections:[],
+   template:imageTemplate,instanceId:"comfy-local",outputPortIds:["image"],prompt,dramaSketch,
+   mediaBinding:{templateId:template.id,templateRevision:template.revision,overrides:dramaSketchComfyOverrides(imageTemplate),slots:{}}});
+  expect(bridge.assertNoActiveJob).not.toHaveBeenCalled();
+  expect(bridge.submitFrozenJob).toHaveBeenCalledWith(expect.objectContaining({targetNodeId:target.id,
+   snapshot:expect.objectContaining({adapterKind:"comfy",dramaSketch,comfyRequest:expect.objectContaining({
+    rootOutputs:[{nodeId:target.id,portId:"image"}],
+    nodes:[{id:target.id,templateId:template.id,templateRevision:template.revision,inputOverrides:{prompt,aspect:portrait}}],
+    edges:[],externalInputs:[]
+   })})}));
+ });
  it("freezes explicit H3 keyframe modes for standalone and media-preset nodes without changing the prompt",async()=>{
   const t=await createComfyTemplate("h3-test",minimaxH3Ref2VBundledTemplate());
   const prompt="User's prompt: <Picture 1> turns into <Picture 2>.";

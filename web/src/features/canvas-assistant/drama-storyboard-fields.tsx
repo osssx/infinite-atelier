@@ -177,7 +177,7 @@ function ShotAssetMultiField({id,label,value,options,theme,disabled,onConfirm}:{
 }
 
 export function DramaStoryboardFields({shots,episodes,assets,expanded,disabled,control,onChange,initialEpisodeId,initialShotId,
- projectId,nodeId,onPatchShot,onReloadShot,onWaitForDraftSave,selectedEpisodeId,onEpisodeChange,selectedShotId,onShotChange,renderVideoConfig,videoStatusFor,production,navigationLocked=false}:{
+ projectId,nodeId,onPatchShot,onReloadShot,onWaitForDraftSave,selectedEpisodeId,onEpisodeChange,selectedShotId,onShotChange,renderVideoConfig,renderSketch,videoStatusFor,production,navigationLocked=false}:{
  shots:DramaShot[];
  episodes:{id:string;title:string;targetDurationSec?:number;sequences?:{id:string;title:string}[]}[];
  assets:DramaAsset[];expanded:boolean;disabled:boolean;control?:CSSProperties;
@@ -186,6 +186,7 @@ export function DramaStoryboardFields({shots,episodes,assets,expanded,disabled,c
  selectedShotId?:string;onShotChange?:(id:string)=>void;
  navigationLocked?:boolean;
  renderVideoConfig?:(shot:DramaShot)=>ReactNode;videoStatusFor?:(shot:DramaShot)=>string;
+ renderSketch?:(shot:DramaShot,disabled:boolean)=>ReactNode;
  production?:Readonly<Record<string,DramaShotProduction>>;
  projectId?:string;nodeId?:string;
  onPatchShot?:(shotId:string,expectedDigest:string,changes:Record<string,unknown>)=>Promise<void>;
@@ -606,6 +607,7 @@ export function DramaStoryboardFields({shots,episodes,assets,expanded,disabled,c
       onConfirm={value=>optional("sceneVariantId",value)}/>:null}
     </div>
    </div>
+   {renderSketch?.(active,fieldLocked)}
    {renderVideoConfig?.(active)}
   </div>
  </fieldset>;

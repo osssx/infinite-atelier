@@ -1,4 +1,5 @@
 import {hydrateCreativeDocument} from "./creative-payloads.mjs";
+import {readStoryboardDraft} from "../canvas-text-content.mjs";
 import{randomUUID,createHash}from"node:crypto";
 import {claimSkillJobGrant} from "./skill-job-grants.mjs";
 import{EXECUTION_MODES,assertJobTransition}from"./contracts.mjs";
@@ -174,6 +175,21 @@ const emit=(db,jobId,kind,payload)=>db.prepare("INSERT INTO job_events(job_id,ki
 export function submitJobInTransaction(db,{jobId=randomUUID(),principal="local-owner",projectId=null,targetNodeId=null,expectedProjectRevision=null,sourceNodeFingerprint=null,idempotencyKey,requestFingerprint,executionMode,snapshot,skillAuthorizationId,requireSkillGrant=false}){
  if(!idempotencyKey||!requestFingerprint||!EXECUTION_MODES.includes(executionMode)||!snapshot||typeof snapshot!=="object")throw invalid("invalid_job_request");
  assertNoRawCredentials(snapshot);
+ const sketch=snapshot.dramaSketch;
+ const comfySketchUseCase=sketch&&snapshot.adapterKind==="comfy"?snapshot.comfyTemplate?.mediaUseCase:undefined;
+ const comfySketchMode=snapshot.comfyTargetBinding?.generationMode;
+ const comfyPromptPort=comfySketchUseCase?.modeBindings?.[comfySketchMode]?.promptPortId??comfySketchUseCase?.promptPortId;
+ const sketchPrompt=comfySketchUseCase?snapshot.comfyRequest?.nodes?.[0]?.inputOverrides?.[comfyPromptPort]:snapshot.task?.prompt;
+ if(sketch!==undefined&&(!projectId||!(comfySketchUseCase?
+   comfySketchUseCase.channel==="image"&&snapshot.comfyTargetBinding?.mode==="image"&&
+    snapshot.comfyRequest?.rootOutputs?.length===1&&snapshot.comfyRequest.rootOutputs[0]?.portId===comfySketchUseCase.primaryOutputPortId:
+   snapshot.adapterKind==="model"&&snapshot.task?.kind==="image"&&snapshot.task.count===1&&
+    snapshot.task.size==="1024x1536"&&!snapshot.task.writeBack&&!snapshot.task.operation)||
+   !sketch||Object.keys(sketch).length!==(sketch.format===undefined?4:5)||
+   sketch.format!==undefined&&!["single","quad","grid"].includes(sketch.format)||sketch.storyboardNodeId!==targetNodeId||
+   ![sketch.episodeId,sketch.shotId].every(id=>typeof id==="string"&&id.length>0&&id.length<=256)||
+   typeof sketchPrompt!=="string"||
+   sketch.inputFingerprint!==createHash("sha256").update(sketchPrompt).digest("hex")))throw invalid("invalid_job_request");
  if(projectId===null&&(targetNodeId!==null||expectedProjectRevision!==null||sourceNodeFingerprint!==null))throw invalid("invalid_project_reference");
  if(projectId!==null&&(!targetNodeId||!Number.isSafeInteger(expectedProjectRevision)||!sourceNodeFingerprint))throw invalid("generation_save_barrier_required");
  return (()=>{
@@ -192,6 +208,8 @@ export function submitJobInTransaction(db,{jobId=randomUUID(),principal="local-o
    const active=db.prepare("SELECT id,snapshot_json FROM jobs WHERE principal=? AND project_id=? AND target_node_id=? AND status NOT IN ('succeeded','failed','cancelled')")
     .all(principal,projectId,targetNodeId).find(row=>{
      const previous=JSON.parse(row.snapshot_json);
+     if(sketch||previous.dramaSketch)return Boolean(sketch&&previous.dramaSketch&&
+      previous.dramaSketch.episodeId===sketch.episodeId&&previous.dramaSketch.shotId===sketch.shotId);
      return mediaSource||snapshot.adapterKind==="model"&&previous.adapterKind==="model"&&previous.task?.kind!=="text";
     });
    if(active)throw problem("backend_prior_job_not_terminal");
@@ -212,6 +230,13 @@ export function submitJobInTransaction(db,{jobId=randomUUID(),principal="local-o
    const project=db.prepare("SELECT document_json,revision,deleted_at FROM projects WHERE id=?").get(projectId);
    if(!project||project.deleted_at!==null||project.revision!==expectedProjectRevision)throw problem("stale_generation_source");
    const graph=hydrateCreativeDocument(db,projectId,JSON.parse(project.document_json));
+   if(sketch){
+    const source=graph.nodes.find(node=>node.id===targetNodeId);
+    const draft=source?.type==="drama:storyboard"&&
+     readStoryboardDraft(source.metadata?.dramaDraft||source.metadata?.dramaConfirmed||source.metadata?.content||"");
+    if(!draft||!draft.shots.some(shot=>shot.id===sketch.shotId&&shot.episodeId===sketch.episodeId&&
+     (shot.action?.trim()||shot.description.trim())))throw problem("stale_generation_source");
+   }
    const current=snapshot.adapterKind==="comfy"&&snapshot.comfyTargetBinding?
     "v2c:"+createHash("sha256").update(stableJson({graphFingerprint:fingerprintSource(graph,targetNodeId),targetBinding:snapshot.comfyTargetBinding})).digest("hex"):
     sourceNodeFingerprint.startsWith("v2:")?fingerprintSource(graph,targetNodeId):fingerprintSourceLegacy(graph,targetNodeId);

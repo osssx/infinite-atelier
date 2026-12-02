@@ -8,7 +8,7 @@ import {prepareCanvasExternalInputSnapshot} from "@/lib/canvas/canvas-external-i
 import type {BackendCanvasGraph} from "./canvas-backend-sync";
 import {canonicalBackendGraph,fingerprintComfyTargetBinding} from "./backend-source-fingerprint";
 import {canvasCasUrl,isCanvasCasKey} from "./canvas-cas";
-import type {BlobUploadResponse,BackendJobView} from "@/types/backend-contracts";
+import type {BlobUploadResponse,BackendJobView,DramaSketchSource} from "@/types/backend-contracts";
 import {bboxLayoutToModelJson,validateBboxLayout} from "@/lib/canvas/bbox-layout";
 
 type Submitter={
@@ -32,6 +32,7 @@ export type BackendComfyWorkflowArgs={
  generationMode?:MediaModeId;
  beforeSubmit?:()=>void;
  assistantInitiated?:boolean;
+ dramaSketch?:DramaSketchSource;
  submitFrozenJob?:(payload:Record<string,unknown>)=>Promise<BackendJobView>;
  readBlob?:(storageKey:string)=>Promise<Blob|null>;
  getBlob?:(url:string)=>Promise<Blob|null>;
@@ -51,7 +52,7 @@ export async function prepareBackendComfyWorkflowRun(args:BackendComfyWorkflowAr
  // The SQLite JobCoordinator owns pending status, recovery and the retry fence.
  // Never read or replay a frozen submission out of browser storage.
  if(!bridge.assertNoActiveJob)throw Error("backend_sqlite_job_guard_missing");
- await bridge.assertNoActiveJob(workflowNode.id);
+ if(!args.dramaSketch)await bridge.assertNoActiveJob(workflowNode.id);
  if(!instanceId||outputPortIds.length<1||outputPortIds.length>16||
     new Set(outputPortIds).size!==outputPortIds.length||
     outputPortIds.some(id=>!template.ports.some(port=>port.id===id&&port.direction==="source"&&
@@ -67,8 +68,10 @@ export async function prepareBackendComfyWorkflowRun(args:BackendComfyWorkflowAr
  const currentNode=graph.nodes.find(node=>node.id===workflowNode.id);
  if(!currentNode||currentNode.id!==workflowNode.id||
    currentNode.type!=="comfy:workflow"&&(!mediaBinding||!template.mediaUseCase||
-    !["image","video","audio","config"].includes(currentNode.type)))throw Error("backend_workflow_node_missing");
- const allIncoming=graph.connections.filter(edge=>edge.toNodeId===workflowNode.id);
+    !["image","video","audio","config"].includes(currentNode.type)&&
+    !(args.dramaSketch&&currentNode.type==="drama:storyboard"&&template.mediaUseCase.channel==="image")))
+  throw Error("backend_workflow_node_missing");
+ const allIncoming=args.dramaSketch?[]:graph.connections.filter(edge=>edge.toNodeId===workflowNode.id);
  // Media preset nodes may also carry old, untyped canvas references. They are
  // visual context only; only edges targeting declared Comfy ports can be sent.
  const incoming=mediaBinding?allIncoming.filter(edge=>!!edge.toPortId&&template.ports.some(port=>port.id===edge.toPortId)):allIncoming;
@@ -105,7 +108,7 @@ export async function prepareBackendComfyWorkflowRun(args:BackendComfyWorkflowAr
  if(!mediaBinding){const diagnostics=comfyModeConnectionErrors(template,workflowNode.id,incoming,generationMode);if(diagnostics.length)throw Error(diagnostics.join("；"));}
  const modeBinding=generationMode?useCase?.modeBindings?.[generationMode]:undefined;
  const mappedPorts=new Set(Object.values(modeBinding?.rolePorts??{}).flat());
- const autoAssignment=mediaBinding&&workflowNode.type!=="comfy:workflow"?assignComfyMediaSlots(template,workflowNode.id,assignmentGraph.nodes,assignmentGraph.connections,generationMode):undefined;
+ const autoAssignment=mediaBinding&&workflowNode.type!=="comfy:workflow"?assignComfyMediaSlots(template,workflowNode.id,assignmentGraph.nodes,args.dramaSketch?[]:assignmentGraph.connections,generationMode):undefined;
  if(autoAssignment?.errors.length)throw Error(autoAssignment.errors.join("；"));
  const selectedSlots=autoAssignment?.slots??args.mediaSlots??{};
  const mediaEdges:CanvasConnection[]=[];
@@ -251,6 +254,7 @@ export async function startBackendComfyWorkflowRun(args:BackendComfyWorkflowArgs
   expectedProjectRevision:fence.revision,sourceNodeFingerprint,
   executionMode:"poll",idempotencyKey,requestFingerprint:idempotencyKey,
   snapshot:{adapterKind:"comfy",instanceId,...(args.assistantInitiated?{generationOrigin:"assistant"}:{}),
+   ...(args.dramaSketch?{dramaSketch:args.dramaSketch}:{}),
    comfyRequest:{...comfyRequest,projectId,canvasRevision:String(fence.revision),idempotencyKey},comfyTemplate:copy(template),
    ...(comfyTargetBinding?{comfyTargetBinding}:{})}
  };

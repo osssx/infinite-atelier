@@ -49,6 +49,68 @@ function fixture(t){
  }
  return {db,blobStore,materializer,source,doc,fingerprint,addArtifacts};
 }
+test("action sketch jobs are scoped to a saved shot and materialize after the shot is removed",async t=>{
+ const {db,blobStore,materializer}=fixture(t),projectId="sketch-project",targetNodeId="storyboard";
+ const shot={id:"shot-a",episodeId:"episode",order:0,description:"A musician lowers her bow.",
+  characterVariantIds:[],propIds:[],keyPropIds:[]};
+ const node={id:targetNodeId,type:"drama:storyboard",title:"Storyboard",position:{x:0,y:0},width:350,height:300,
+  metadata:{dramaDraft:JSON.stringify({shots:[shot,{...shot,id:"shot-b",order:1}]})}};
+ createProject(db,{id:projectId,document:{nodes:[node],connections:[]}});
+ const prompt="3 rows × 2 columns, six continuous frames";
+ const source={storyboardNodeId:targetNodeId,episodeId:shot.episodeId,shotId:shot.id,
+  inputFingerprint:createHash("sha256").update(prompt).digest("hex")};
+ function submit(key,shotId=shot.id){
+  const project=getProject(db,projectId);
+  return submitJob(db,{projectId,targetNodeId,expectedProjectRevision:project.revision,
+   sourceNodeFingerprint:fingerprintSource(project.document,targetNodeId),idempotencyKey:key,requestFingerprint:key,
+   executionMode:"immediate",snapshot:{adapterKind:"model",provider:"openai",dramaSketch:{...source,shotId},
+    task:{kind:"image",model:"gpt-image-2",prompt,count:1,size:"1024x1536"}}}).jobId;
+ }
+ const jobId=submit("first");
+ assert.throws(()=>submit("duplicate"),/backend_prior_job_not_terminal/);
+ assert.throws(()=>submit("missing","missing"),/stale_generation_source/);
+ const app=buildApp({db,authorize:()=>true});
+ t.after(()=>app.close());
+ const quadPrompt="One continuous shot in four panels";
+ const binding={mode:"image"};
+ const sourceNodeFingerprint="v2c:"+createHash("sha256").update(stableJson({
+  graphFingerprint:fingerprintSource(getProject(db,projectId).document,targetNodeId),targetBinding:binding
+ })).digest("hex");
+ const submitted=await app.inject({method:"POST",url:"/api/v1/jobs",payload:{
+  projectId,targetNodeId,expectedProjectRevision:1,sourceNodeFingerprint,
+  idempotencyKey:"different-shot",requestFingerprint:"different-shot",executionMode:"poll",
+  snapshot:{adapterKind:"comfy",comfyTargetBinding:binding,
+   comfyTemplate:{mediaUseCase:{channel:"image",primaryOutputPortId:"image",promptPortId:"prompt"}},
+   comfyRequest:{rootOutputs:[{nodeId:targetNodeId,portId:"image"}],
+    nodes:[{id:targetNodeId,inputOverrides:{prompt:quadPrompt}}]},
+   dramaSketch:{...source,shotId:"shot-b",format:"quad",
+    inputFingerprint:createHash("sha256").update(quadPrompt).digest("hex")}}
+ }});
+ assert.equal(submitted.statusCode,201,submitted.body);
+ const otherJob=submitted.json().id;
+ const lookup=shotId=>app.inject(`/api/v1/projects/${projectId}/drama-sketch-job?storyboardNodeId=${targetNodeId}&episodeId=episode&shotId=${shotId}`);
+ assert.deepEqual((await lookup(shot.id)).json(),{job:{id:jobId,status:"queued"}});
+ assert.deepEqual((await lookup("shot-b")).json(),{job:{id:otherJob,status:"queued",format:"quad"}});
+ const blob=await blobStore.put([png],{mime:"image/png"});
+ appendArtifact(db,{id:"sketch-artifact",jobId,portId:"image",itemKey:"0",blobId:blob.blobId,
+  kind:"image",mime:blob.mimeType,sha256:blob.sha256,metadata:{modelGeneration:{kind:"image",model:"gpt-image-2"}}});
+ db.prepare("UPDATE jobs SET status='succeeded' WHERE id=?").run(jobId);
+ const next=submit("regenerate");
+ db.prepare("UPDATE jobs SET status='failed' WHERE id=?").run(next);
+ assert.deepEqual((await lookup(shot.id)).json(),{job:{id:next,status:"failed"}});
+ saveSingleUserCanvas(db,{id:projectId,expectedRevision:1,document:{nodes:[{
+  ...node,metadata:{dramaDraft:JSON.stringify({shots:[]})}
+ }],connections:[]}});
+ assert.equal((await materializer.runOnce())[0]?.status,"materialized");
+ const {nodes,connections}=getProject(db,projectId).document;
+ const image=nodes.find(item=>item.type==="image");
+ const {submittedAt,submissionOrder,...provenance}=image.metadata.dramaSketch;
+ assert.ok(submissionOrder>0&&submittedAt>0);
+ assert.deepEqual(provenance,source);
+ assert.equal(image.metadata.storageKey,"cas:"+blob.blobId);
+ assert.equal(connections.length,0);
+ assert.deepEqual(JSON.parse(nodes.find(item=>item.id===targetNodeId).metadata.dramaDraft).shots,[]);
+});
 test("OpenAI-compatible text fills the originally empty source node without creating an output node",async t=>{
  const f=fixture(t),projectId="compatible-text-project",sourceNodeId="text-1793275584701-j8nx2";
  const original={nodes:[{id:sourceNodeId,type:"text",title:"Text prompt",

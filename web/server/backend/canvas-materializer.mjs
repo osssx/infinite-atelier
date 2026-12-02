@@ -57,7 +57,7 @@ export function createCanvasMaterializer({db,blobStore,videoDimensionReader=read
  async function processImageBatch(artifact){
   const job=db.prepare("SELECT snapshot_json,source_fingerprint FROM jobs WHERE id=?").get(artifact.job_id);
   const snapshot=job?JSON.parse(job.snapshot_json):null;
-  if(snapshot?.adapterKind!=="model"||snapshot.task?.kind!=="image"||snapshot.task.writeBack||
+  if(snapshot?.adapterKind!=="model"||snapshot.task?.kind!=="image"||snapshot.task.writeBack||snapshot.dramaSketch||
      !["openai","openai_compatible","google_gemini"].includes(snapshot.provider))return null;
   const project=db.prepare("SELECT document_json FROM projects WHERE id=? AND deleted_at IS NULL").get(artifact.project_id);
   const source=project?hydrateCreativeDocument(db,artifact.project_id,JSON.parse(project.document_json)).nodes.find(n=>n.id===artifact.target_node_id):null;
@@ -170,7 +170,7 @@ export function createCanvasMaterializer({db,blobStore,videoDimensionReader=read
     const source=doc.nodes.find(n=>n.id===artifact.target_node_id);
     // A successful immutable artifact survives deletion or edits of its source.
     // An absent/incompatible source prevents a link, not persistence of the blob.
-    const job=db.prepare("SELECT snapshot_json FROM jobs WHERE id=?").get(artifact.job_id);
+    const job=db.prepare("SELECT snapshot_json,created_at,rowid AS submission_order FROM jobs WHERE id=?").get(artifact.job_id);
     const snapshot=job?JSON.parse(job.snapshot_json):null;
     const isModel=snapshot?.adapterKind==="model"&&
      (snapshot.provider==="openai"||snapshot.provider==="openai_compatible"||snapshot.provider==="google_gemini"||
@@ -257,12 +257,15 @@ export function createCanvasMaterializer({db,blobStore,videoDimensionReader=read
       n.metadata?.comfyArtifact?.workflowNodeId===artifact.target_node_id).length;
      const column=Math.floor(existingCount/4),row=existingCount%4;
      const fallbackX=Math.max(0,...doc.nodes.map(n=>Number(n.position?.x)+Number(n.width)||0))+48;
+     const dramaSketch=artifact.kind==="image"&&snapshot?.dramaSketch?{...snapshot.dramaSketch,
+      submittedAt:job.created_at,submissionOrder:job.submission_order}:undefined;
      const node=other??{
-      id:nodeId,type:artifact.kind,title:generatedNodeTitle(db,{
+      id:nodeId,type:artifact.kind,title:dramaSketch?"分镜动作草图":generatedNodeTitle(db,{
        nodes:doc.nodes,source,kind:artifact.kind,jobId:artifact.job_id,isComfy}),
       position:{x:source?source.position.x+source.width+48+column*444:fallbackX+column*444,
        y:source?source.position.y+row*444:80+row*444},width,height,
       metadata:{status:"success",mimeType:artifact.mime,
+       ...(dramaSketch?{dramaSketch}:{}),
        ...(sourceChangedSinceSubmit?{sourceChangedSinceSubmit:true}:{}),
        ...(mediaDimensions?{naturalWidth:mediaDimensions.width,naturalHeight:mediaDimensions.height}:{}),
        ...(isModel?{modelArtifact:origin}:{comfyArtifact:origin}),

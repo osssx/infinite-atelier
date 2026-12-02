@@ -28,6 +28,8 @@ import {DramaStoryboardNavigationContext,DramaStoryboardScopeContext} from "./dr
 const DramaVideoConfigFields = lazy(() => import("./drama-video-config-fields").then(m=>({default:m.DramaVideoConfigFields})));
 const DramaBatchConfigPanel = lazy(() => import("./drama-batch-config-panel").then(m=>({default:m.DramaBatchConfigPanel})));
 import { DramaStoryboardFields } from "./drama-storyboard-fields";
+import {DramaStoryboardSketchPanel} from "./drama-storyboard-sketch-panel";
+import {buildDramaSketchPrompt} from "./drama-storyboard-sketch";
 import { DramaEpisodeFields } from "./drama-episode-fields";
 import {DramaEpisodeCandidates} from "./drama-episode-candidates";
 import {DramaEpisodeAdoptionReview,type EpisodeAdoptionSelection} from "./drama-episode-adoption-review";
@@ -75,11 +77,12 @@ function describeDramaValidation(errors: {code:string;shotId?:string;id?:string}
 
 export type DramaWorkspaceTab="editor"|"video"|"runs"|"history";
 
-export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, videoConfigs, onRefreshVideoConfig, onReviewVideoConfig, onOpenVideoConfig, onLocateVideoAsset, onCreateReferenceConfig, onPickCanvasImage, onCreateDramaShotGroup, projectId, upstreamText = "", upstreamContext = "", upstreamArtifacts = [], supplementalEpisodes = [], assetUsage = {}, confirmedAssetPlan, savedAssetReferences, mergedReferences, legacyAssetPlanning = false, imageNodes = [], productionContext = "", productionStyle, onOpenVersions, onConfirmVersion, onBeforeDramaRun, onAdoptDramaRun, onMigrateDramaSequences, onAdoptDramaAssetCandidate, versionBusy = false, workspaceMode = false, workspaceTab = "editor", onPendingChange, initialEpisodeId, initialShotId }: {
+export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, videoConfigs, onRefreshVideoConfig, onReviewVideoConfig, onOpenVideoConfig, onLocateVideoAsset, onCreateReferenceConfig, onPickCanvasImage, onCreateDramaShotGroup, onGenerateSketch, projectId, upstreamText = "", upstreamContext = "", upstreamArtifacts = [], supplementalEpisodes = [], assetUsage = {}, confirmedAssetPlan, savedAssetReferences, mergedReferences, legacyAssetPlanning = false, imageNodes = [], productionContext = "", productionStyle, onOpenVersions, onConfirmVersion, onBeforeDramaRun, onAdoptDramaRun, onMigrateDramaSequences, onAdoptDramaAssetCandidate, versionBusy = false, workspaceMode = false, workspaceTab = "editor", onPendingChange, initialEpisodeId, initialShotId }: {
     node: CanvasNodeData;
     onChange: (patch: Partial<CanvasNodeData["metadata"]>) => void;
     onCreateVideoConfigs?: (inputs: ReturnType<typeof buildDramaVideoInput>[], batch: boolean) => DramaBatchCreateResult|void;
     onCreateDramaShotGroup?: (shotIds:string[])=>Promise<void>;
+    onGenerateSketch?: React.ComponentProps<typeof DramaStoryboardSketchPanel>["onGenerate"];
     videoConfigs?: ReadonlyMap<string, CanvasNodeData>;
     onOpenVideoConfig?: (id: string) => void;
     onLocateVideoAsset?:(assetId:string,variantId?:string,guard?:()=>void)=>Promise<void>;
@@ -641,6 +644,24 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                         }}
                         selectedShotId={editorShotId} onShotChange={setEditorShotId} navigationLocked={videoEditing}
                         production={node.metadata?.dramaShotProduction}
+                        renderSketch={projectId&&onGenerateSketch?(shot,disabled)=>{
+                            const format=node.metadata?.dramaSketchFormats?.[shot.id]??"grid";
+                            const prompts=node.metadata?.dramaSketchPrompts??{};
+                            const shotPrompts=prompts[shot.id];
+                            return <DramaStoryboardSketchPanel
+                                key={JSON.stringify([projectId,node.id,shot.episodeId,shot.id])} projectId={projectId}
+                                source={{storyboardNodeId:node.id,episodeId:shot.episodeId,shotId:shot.id,format}}
+                                onFormatChange={format=>onChange({dramaSketchFormats:{...node.metadata?.dramaSketchFormats,[shot.id]:format}})}
+                                prompt={buildDramaSketchPrompt(shot,assets,format)} customPrompt={shotPrompts?.[format]}
+                                onPromptChange={prompt=>{
+                                    const next={...prompts};
+                                    const edited={...shotPrompts};
+                                    if(prompt===undefined)delete edited[format];else edited[format]=prompt;
+                                    if(Object.keys(edited).length)next[shot.id]=edited;else delete next[shot.id];
+                                    onChange({dramaSketchPrompts:next});
+                                }}
+                                images={imageNodes} disabled={disabled} onGenerate={onGenerateSketch}/>;
+                        }:undefined}
                         videoStatusFor={shot=>{
                             const published=confirmedShots.find(item=>item.id===shot.id);
                             if(!published)return "未确认";

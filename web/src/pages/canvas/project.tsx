@@ -140,6 +140,7 @@ import { getComfyTemplate } from "@/features/comfy-workflow/template-registry";
 import { resolveCanvasComfyInstance } from "@/features/comfy-workflow/canvas-instance";
 import { CanvasRefreshShell } from "@/components/canvas/canvas-refresh-shell";
 import { prepareBackendComfyWorkflowRun, startBackendComfyWorkflowRun } from "@/features/backend-sync/backend-comfy-run";
+import { dramaSketchComfyOverrides } from "@/features/canvas-assistant/drama-storyboard-sketch";
 import {fingerprintBackendSource,fingerprintComfyTargetBinding} from "@/features/backend-sync/backend-source-fingerprint";
 import {CanvasShotPanel,shotTakes,type ShotBatchItem,type ShotCheck} from "@/components/canvas/canvas-shot-panel";
 import {isComfyRunActive} from "@/features/comfy-workflow/run-status";
@@ -4050,7 +4051,7 @@ function AtelierCanvasPage() {
     useEffect(()=>{
         if(!projectLoaded)return;
         let cancelled=false;
-        void canvasApi<{jobs:Array<{id:string;projectId:string|null;targetNodeId?:string|null;status:string;modelKind?:string;adapterKind?:string;createdAt?:number}>}>(
+        void canvasApi<{jobs:Array<{id:string;projectId:string|null;targetNodeId?:string|null;status:string;modelKind?:string;adapterKind?:string;createdAt?:number;isDramaSketch?:boolean}>}>(
             "/api/v1/jobs/snapshot"
         ).then(snapshot=>{
             if(cancelled)return;
@@ -4081,7 +4082,7 @@ function AtelierCanvasPage() {
                 sqliteGenerationJobsRef.current.set(job.targetNodeId!,job.id);setRunningNodeId(current=>current??job.targetNodeId!);
             }
             for(const job of active){
-                if(!["image","text","video","audio"].includes(job.modelKind??"")||!job.targetNodeId||
+                if(job.isDramaSketch||!["image","text","video","audio"].includes(job.modelKind??"")||!job.targetNodeId||
                    !nodesRef.current.some(node=>node.id===job.targetNodeId))continue;
                 trackCanvasTextJob(projectId,job.targetNodeId,job.id,job.status,undefined,job.modelKind as "image"|"text"|"video"|"audio");
             }
@@ -4280,6 +4281,54 @@ function AtelierCanvasPage() {
             setCreativeWorkspaceNodeId(nodeId);
         }
     },[projectId]);
+    const generateDramaSketch=useCallback(async(source:import("@/types/backend-contracts").DramaSketchSource,prompt:string)=>{
+        if(!projectLoaded)throw Error("画布项目尚未加载完成");
+        const lock=JSON.stringify([projectId,source.storyboardNodeId,source.episodeId,source.shotId]);
+        if(sqliteModelSubmitLocksRef.current.has(lock))throw Error("该镜头已有草图任务正在提交");
+        sqliteModelSubmitLocksRef.current.add(lock);
+        try{
+            await awaitCanvasStorePersistence(projectId);
+            const bridge=createSqliteComfyBridge({projectId,
+                getLocalGraph:()=>({nodes:nodesRef.current,connections:connectionsRef.current})});
+            const defaultWorkflow=effectiveConfig.comfyWorkflowDefaults?.image;
+            if(defaultWorkflow){
+                const instanceId=globalComfyInstanceId;
+                if(!instanceId)throw Error("请先在全局 ComfyUI 设置中选择默认实例");
+                const template=await getComfyTemplate(defaultWorkflow.templateId,defaultWorkflow.templateRevision);
+                if(template?.mediaUseCase?.channel!=="image")throw Error("默认 ComfyUI 生图工作流不可用");
+                const overrides=dramaSketchComfyOverrides(template);
+                const mediaBinding={...defaultWorkflow,overrides,slots:{}};
+                const dimensions=resolveComfyMediaDimensions(template,mediaBinding);
+                if(dimensions?dimensions.width*3!==dimensions.height*2:!Object.keys(overrides).length)
+                    throw Error("默认 ComfyUI 生图工作流无法设置 2:3 画幅");
+                const workflowNode=nodesRef.current.find(node=>node.id===source.storyboardNodeId);
+                if(!workflowNode)throw Error("分镜节点已删除");
+                const job=await startBackendComfyWorkflowRun({bridge,projectId,workflowNode,
+                    nodes:[...nodesRef.current],connections:[...connectionsRef.current],template,instanceId,
+                    outputPortIds:[template.mediaUseCase.primaryOutputPortId],prompt,mediaBinding,
+                    workflowMode:"image",generationMode:"text_to_image",dramaSketch:source});
+                monitorSqliteJobRef.current(job.id,true);
+                return job;
+            }
+            const config=buildGenerationConfig(effectiveConfig,undefined,"image");
+            const channel=resolveModelChannel(effectiveConfig,config.model);
+            const provider=modelChannelProvider(channel,"image");
+            if(!channel||!provider)throw Error("请配置支持后端文生图的图片模型");
+            const script=resolveModelScript(effectiveConfig,config.model);
+            await ensureSqliteModelChannelForExecution(channel,provider);
+            const job=await startSqliteModelGeneration({projectId,sourceNodeId:source.storyboardNodeId,
+                nodes:[...nodesRef.current],connections:[...connectionsRef.current],channelId:channel.id,
+                channelBaseUrl:channel.baseUrl,provider,bridge,dramaSketch:source,
+                task:{kind:"image",model:modelOptionName(config.model),prompt,count:1,size:openAiImageSize("2:3"),
+                    quality:["auto","low","medium","high"].includes(config.quality)?config.quality:"auto",
+                    ...(script?{script}:{})}});
+            monitorSqliteJobRef.current(job.id,true);
+            return job;
+        }finally{
+            sqliteModelSubmitLocksRef.current.delete(lock);
+        }
+    },[projectId,projectLoaded,effectiveConfig,globalComfyInstanceId]);
+
     const renderNodePanel = useCallback(
         (panelNode: CanvasNodeData,workspaceMode=false,workspaceTab:DramaWorkspaceTab="editor",focus:DramaWorkspaceFocus={},onPendingChange?:WorkspacePendingRegistration) => {
             if (panelNode.type === "drama:source") return null;
@@ -4309,6 +4358,7 @@ function AtelierCanvasPage() {
             const directAssets = panelNode.type === "drama:storyboard" ? nodes.find(item => item.type === "drama:assets" &&
                 connections.some(edge => edge.fromNodeId === item.id && edge.toNodeId === panelNode.id)) : undefined;
             return Object.values(DRAMA_PIPELINE_NODE_TYPES).includes(panelNode.type) ? <Suspense fallback={<p role="status" className="p-3">正在加载创作编辑器…</p>}><DramaPipelineNodePanel key={panelNode.id} node={panelNode} projectId={projectId} workspaceMode={workspaceMode} workspaceTab={workspaceTab} onPendingChange={onPendingChange} initialEpisodeId={focus.episodeId} initialShotId={focus.shotId}
+                onGenerateSketch={panelNode.type==="drama:storyboard"?generateDramaSketch:undefined}
                 legacyAssetPlanning={panelNode.type === "drama:assets" && connections.some(edge => edge.fromNodeId === panelNode.id &&
                     nodes.some(item => item.id === edge.toNodeId && item.type === "drama:asset_references"))}
                 mergedReferences={directAssets?.metadata?.dramaAssetReferences}
@@ -4496,7 +4546,7 @@ function AtelierCanvasPage() {
         },
         [backendComfyEnabled,cancelComfyWorkflow,startNodeReferenceSelection,connections,nodes,executeComfyWorkflow,globalComfyInstanceId,openBboxEditor,
             handleConfigNodeChange,handleGenerateNode,handleNodePromptChange,message,projectId,runningNodeId,stopConfigGeneration,
-            openTextVersions,confirmDramaVersion,textVersionBusy,openCreativeWorkspace,updateProject],
+            openTextVersions,confirmDramaVersion,textVersionBusy,openCreativeWorkspace,updateProject,generateDramaSketch],
     );
 
     const handleDirectorExport = useCallback(

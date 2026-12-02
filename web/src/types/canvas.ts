@@ -65,6 +65,9 @@ export type CanvasNodeImage = {
 export type CanvasImageMask = { storageKey:string; width:number; height:number; bytes:number; sourceStorageKey:string; sourceImageId?:string };
 
 export type CanvasNodeMetadata = {
+    dramaSketch?: import("./backend-contracts").DramaSketchSource & {submittedAt:number;submissionOrder:number};
+    dramaSketchPrompts?: Record<string,Partial<Record<import("./backend-contracts").DramaSketchFormat,string>>>;
+    dramaSketchFormats?: Record<string,import("./backend-contracts").DramaSketchFormat>;
     dramaDraft?: string;
     /** Last explicitly imported text source. Confirmed stories are never changed by source sync. */
     dramaTextSourceSync?: {nodeId:string;edgeId:string;digest:string;baselineDigest:string};

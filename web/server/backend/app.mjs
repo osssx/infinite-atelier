@@ -107,6 +107,7 @@ const jobView=row=>{
  // Expose only the task category needed for UI restoration. Never leak a
  // frozen model prompt, media reference, channel ID or credential version.
  ...(snapshot.adapterKind==="model"?{modelKind:snapshot.task?.kind}:{}),
+  ...(snapshot.dramaSketch?{isDramaSketch:true}:{}),
   ...(snapshot.adapterKind==="comfy"?{adapterKind:"comfy"}:{}),
  };
 };
@@ -1816,6 +1817,19 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
    return {...jobView(row),existing:result.existing};
   });
  }
+ app.get("/api/v1/projects/:id/drama-sketch-job",{schema:{
+  params:{type:"object",required:["id"],properties:{id:idSchema}},
+  querystring:{type:"object",required:["storyboardNodeId","episodeId","shotId"],additionalProperties:false,
+   properties:{storyboardNodeId:canvasNodeIdSchema,episodeId:{type:"string",minLength:1,maxLength:256},
+    shotId:{type:"string",minLength:1,maxLength:256}}}
+ }},(req,reply)=>{
+  const {storyboardNodeId,episodeId,shotId}=req.query;
+  const row=db.prepare(`SELECT id,status,json_extract(snapshot_json,'$.dramaSketch.format') AS format FROM jobs WHERE project_id=? AND target_node_id=?
+   AND json_extract(snapshot_json,'$.dramaSketch.episodeId')=? AND json_extract(snapshot_json,'$.dramaSketch.shotId')=?
+   ORDER BY rowid DESC LIMIT 1`).get(req.params.id,storyboardNodeId,episodeId,shotId);
+  reply.header("Cache-Control","no-store");
+  return {job:row?{id:row.id,status:row.status,...(row.format?{format:row.format}:{})}:null};
+ });
  app.get("/api/v1/jobs/snapshot",()=>{
   const {jobs,eventCursor}=readJobsSnapshot(db);return {jobs:jobs.map(jobView),eventCursor};
  });

@@ -16,7 +16,7 @@ type Props={
  inputs:DramaVideoInput[];episodes:{id:string;title:string;sequences?:{id:string;title:string}[]}[];
  configs?:ReadonlyMap<string,CanvasNodeData>;missingFor:(input:DramaVideoInput)=>string[];
  disabled:boolean;theme:CanvasTheme;production?:Record<string,DramaShotProduction>;
- productionStyle?:string;confirmedRevisionId?:string;initialEpisodeId?:string;
+ productionStyle?:string;confirmedRevisionId?:string;initialEpisodeId?:string;initialShotIds?:string[];
  onCreateSelected:(inputs:DramaVideoInput[])=>DramaBatchCreateResult|void;onCreateBatch?:(shotIds:string[])=>Promise<void>;
  onLocate?:(shotId:string,episodeId:string)=>void;canLocate?:(shotId:string)=>boolean;
 };
@@ -29,14 +29,16 @@ const errorText=(error:unknown)=>error instanceof Error?error.message:String(err
 
 /** Confirmed shots only. No model execution, automatic overwrite or implicit partial creation. */
 export function DramaBatchConfigPanel({inputs,episodes,configs,missingFor,disabled,theme,production={},productionStyle,
- confirmedRevisionId,initialEpisodeId,promptDrafts,onCreateSelected,onCreateBatch,onLocate,canLocate}:Props){
+ confirmedRevisionId,initialEpisodeId,initialShotIds,promptDrafts,onCreateSelected,onCreateBatch,onLocate,canLocate}:Props){
  const config=useEffectiveConfig();
- const [mode,setMode]=useState<"create"|"group">("create");
+ const [mode,setMode]=useState<"create"|"group"|"prompt">(initialShotIds?.length?"prompt":"create");
  const [episode,setEpisode]=useState(initialEpisodeId??"");
  const [sequence,setSequence]=useState("");
  const [status,setStatus]=useState("all");
  const [page,setPage]=useState(0);
  const [createIds,setCreateIds]=useState<string[]>([]);
+ const [promptIds,setPromptIds]=useState<string[]>(initialShotIds??[]);
+ useEffect(()=>{if(initialShotIds?.length){setPromptIds(initialShotIds);setMode("prompt");setStatus("all");setPage(0);}},[initialShotIds]);
  const [groupIds,setGroupIds]=useState<string[]>([]);
  const [results,setResults]=useState<Record<string,Result>>({});
  const [busy,setBusy]=useState(false);
@@ -56,9 +58,9 @@ export function DramaBatchConfigPanel({inputs,episodes,configs,missingFor,disabl
  }),[inputs,production,missingFor,configs,configKey]);
  const latest=useRef({rows,disabled,onCreateSelected,onCreateBatch});
  latest.current={rows,disabled,onCreateSelected,onCreateBatch};
- const selected=mode==="create"?createIds:groupIds;
- const setSelected=mode==="create"?setCreateIds:setGroupIds;
- const eligible=(row:typeof rows[number])=>mode==="create"?!row.configured:row.configured;
+ const selected=mode==="create"?createIds:mode==="prompt"?promptIds:groupIds;
+ const setSelected=mode==="create"?setCreateIds:mode==="prompt"?setPromptIds:setGroupIds;
+ const eligible=(row:typeof rows[number])=>mode==="prompt"|| (mode==="create"?!row.configured:row.configured);
  const resultFor=(row:typeof rows[number])=>results[row.id]?.key===row.key?results[row.id]:undefined;
  const chosen=rows.filter(row=>eligible(row)&&selected.includes(row.id));
  const passed=chosen.filter(row=>resultFor(row)?.state==="ready"&&resultFor(row)?.audit?.input);
@@ -70,7 +72,7 @@ export function DramaBatchConfigPanel({inputs,episodes,configs,missingFor,disabl
    episodes.find(ep=>ep.id===shot.episodeId)?.sequences?.find(seq=>seq.id===shot.sequenceId)?.title??"未命名场次"] as const]:[])).entries());
  const scope=rows.filter(({input:{shot}})=>(!activeEpisode||shot.episodeId===activeEpisode)&&
   (!sequence||(sequence==="unassigned"?!shot.sequenceId:shot.episodeId+"/"+shot.sequenceId===sequence)));
- const filtered=scope.filter(row=>(mode==="create"||row.configured)&&(status==="all"||
+ const filtered=scope.filter(row=>(mode!=="group"||row.configured)&&(status==="all"||
   (status==="missing"&&!row.configured)||(status==="configured"&&row.configured)||
   (status==="failed"&&resultFor(row)?.state==="failed")||
   (status==="ready"&&!row.configured&&resultFor(row)?.state==="ready")));
@@ -158,6 +160,8 @@ export function DramaBatchConfigPanel({inputs,episodes,configs,missingFor,disabl
  return <section aria-label="批量创建配置" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden text-xs" style={{color:theme.node.text}}>
   <div className="flex shrink-0 flex-wrap items-center gap-2">
    <Button size="small" style={mode==="create"?dramaNodePrimary(theme):control} disabled={lock} onClick={()=>{setMode("create");setStatus("all");setPage(0);setSummary(null);setError("");}}>批量创建视频配置</Button>
+   {promptDrafts&&confirmedRevisionId&&<Button size="small" style={mode==="prompt"?dramaNodePrimary(theme):control}
+    disabled={lock} onClick={()=>{setMode("prompt");setStatus("all");setPage(0);setSummary(null);setError("");}}>AI 提示词</Button>}
    {onCreateBatch&&<Button size="small" style={mode==="group"?dramaNodePrimary(theme):control} disabled={lock} onClick={()=>{setMode("group");setStatus("all");setPage(0);setSummary(null);setError("");}}>组建批量生成镜头组</Button>}
    <span className="ml-auto" style={muted}>仅准备配置，不自动生成媒体</span>
   </div>
@@ -216,12 +220,12 @@ export function DramaBatchConfigPanel({inputs,episodes,configs,missingFor,disabl
   {summary&&<div data-drama-batch-result="" className="flex shrink-0 items-center gap-2"><div className="min-w-0 flex-1"><DramaInlineFeedback theme={theme} level={summary.level}>{summary.title}</DramaInlineFeedback></div>{summary.failedIds.length>0&&<Button size="small" style={control} disabled={lock} onClick={()=>{setEpisode("");setSequence("");setStatus("failed");setPage(0);}}>查看失败项</Button>}</div>}
   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t pt-3" style={{borderColor:theme.node.stroke}}>
    <div><strong>已选 {chosen.length} 镜</strong>{mode==="create"&&<span className="ml-2" style={muted}>通过 {passed.length} · 失败 {failed.length} · 待检 {chosen.length-passed.length-failed.length}</span>}</div>
-   {mode==="create"&&promptDrafts&&confirmedRevisionId?
+   {mode!=="group"&&promptDrafts&&confirmedRevisionId?
     <DramaVideoPromptDrafts {...promptDrafts} rows={chosen} theme={theme} style={productionStyle} disabled={lock}/>:null}
    <div className="flex flex-wrap gap-2">
     {mode==="create"?<><Button style={control} loading={busy} disabled={lock||!chosen.length} onClick={()=>void audit()}>预检所选镜头</Button>
-     <Button style={dramaNodePrimary(theme)} disabled={lock||!passed.length} onClick={create}>创建通过的 {passed.length} 项</Button></>:
-     <Button style={dramaNodePrimary(theme)} loading={busy} disabled={lock||chosen.length<2} onClick={()=>void group()}>组建所选镜头并进入批量预检（{chosen.length}）</Button>}
+     <Button style={dramaNodePrimary(theme)} disabled={lock||!passed.length} onClick={create}>创建通过的 {passed.length} 项</Button></>:mode==="group"?
+     <Button style={dramaNodePrimary(theme)} loading={busy} disabled={lock||chosen.length<2} onClick={()=>void group()}>组建所选镜头并进入批量预检（{chosen.length}）</Button>:null}
    </div>
   </div>
  </section>;

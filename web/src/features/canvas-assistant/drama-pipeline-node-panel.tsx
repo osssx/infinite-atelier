@@ -77,7 +77,7 @@ function describeDramaValidation(errors: {code:string;shotId?:string;id?:string}
 
 export type DramaWorkspaceTab="editor"|"video"|"runs"|"history";
 
-export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, videoConfigs, onRefreshVideoConfig, onReviewVideoConfig, onOpenVideoConfig, onLocateVideoAsset, onCreateReferenceConfig, onPickCanvasImage, onCreateDramaShotGroup, onGenerateSketch, projectId, upstreamText = "", upstreamContext = "", upstreamArtifacts = [], supplementalEpisodes = [], assetUsage = {}, confirmedAssetPlan, savedAssetReferences, mergedReferences, legacyAssetPlanning = false, imageNodes = [], productionContext = "", productionStyle, onOpenVersions, onConfirmVersion, onBeforeDramaRun, onAdoptDramaRun, onAdoptVideoPrompts, onMigrateDramaSequences, onAdoptDramaAssetCandidate, versionBusy = false, workspaceMode = false, workspaceTab = "editor", onPendingChange, initialEpisodeId, initialShotId }: {
+export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, videoConfigs, onRefreshVideoConfig, onReviewVideoConfig, onOpenVideoConfig, onLocateVideoAsset, onCreateReferenceConfig, onPickCanvasImage, onCreateDramaShotGroup, onGenerateSketch, projectId, upstreamText = "", upstreamContext = "", upstreamArtifacts = [], supplementalEpisodes = [], assetUsage = {}, confirmedAssetPlan, savedAssetReferences, mergedReferences, legacyAssetPlanning = false, imageNodes = [], productionContext = "", productionStyle, onOpenVersions, onConfirmVersion, onBeforeDramaRun, onAdoptDramaRun, onContinueEpisode, onAdoptVideoPrompts, onMigrateDramaSequences, onAdoptDramaAssetCandidate, versionBusy = false, workspaceMode = false, workspaceTab = "editor", onPendingChange, initialEpisodeId, initialShotId }: {
     node: CanvasNodeData;
     onChange: (patch: Partial<CanvasNodeData["metadata"]>) => void;
     onCreateVideoConfigs?: (inputs: ReturnType<typeof buildDramaVideoInput>[], batch: boolean) => DramaBatchCreateResult|void;
@@ -105,7 +105,8 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
     onOpenVersions?: () => void;
     onConfirmVersion?: (draft: string) => Promise<void>;
     onBeforeDramaRun?: () => Promise<unknown>;
-    onAdoptDramaRun?: (path:string,shotIds?:string[],expectedRevision?:number,episodeReview?:EpisodeAdoptionSelection) => Promise<void>;
+    onAdoptDramaRun?: (path:string,shotIds?:string[],expectedRevision?:number,episodeReview?:EpisodeAdoptionSelection) => Promise<string|void>;
+    onContinueEpisode?:(episodeId:string)=>Promise<void>;
     onAdoptVideoPrompts?: (path:string,command:Record<string,unknown>)=>Promise<void>;
     onMigrateDramaSequences?: (path:string,command:Record<string,unknown>) => Promise<void>;
     onAdoptDramaAssetCandidate?: (path:string,command:Record<string,unknown>) => Promise<(CanvasBackendProject&{mapping:AssetAdoptionMapping})|void>;
@@ -180,6 +181,8 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
     const [candidateMutationBusy,setCandidateMutationBusy]=useState(false);
 
     const [expandedRuns,setExpandedRuns] = useState<Record<string,boolean>>({});
+    const [adoptedFollowUp,setAdoptedFollowUp]=useState<{id:string;value:string;beforeVersion?:string}[]>([]);
+    const [localVideoSelection,setLocalVideoSelection]=useState<string[]>();
     const [selectedCandidates,setSelectedCandidates] = useState<Record<string,string[]>>({});
     const [runPreviews,setRunPreviews] = useState<Record<string,DramaRunPreview>>({});
     const runActionRef=useRef(false);
@@ -298,6 +301,14 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
     const draft = readsStoredDraft ? storedDraft : localDraft;
     const confirmed = readsStoredDraft ? node.metadata?.dramaConfirmed ?? "" : localConfirmed;
     const episodeDraft = useMemo(()=>episodePlanning ? readEpisodeDraft(draft) : null,[episodePlanning,draft]);
+    const rememberAdoption=(merged:string|void)=>{
+        if(!merged)return;
+        const read=(value:string)=>episodePlanning?readEpisodeDraft(value)?.episodes:readStoryboardDraft(value)?.shots;
+        const baseline=new Map((read(draft)??[]).map(item=>[item.id,JSON.stringify(item)]));
+        const changed=(read(merged)??[]).filter(item=>baseline.get(item.id)!==JSON.stringify(item))
+            .map(item=>({id:item.id,value:JSON.stringify(item),beforeVersion:node.metadata?.dramaConfirmedVersionId}));
+        setAdoptedFollowUp(previous=>[...new Map([...previous,...changed].map(item=>[item.id,item])).values()]);
+    };
     const storyboardDraft = useMemo(()=>storyboard ? readStoryboardDraft(draft) : null,[storyboard,draft]);
     const inlineEditor = assetPlanning || referenceEditing || versioned;
     const previous = useMemo(()=>assetPlanning ? readAssetDraft(draft) : readDraft(draft),[assetPlanning,draft]);
@@ -365,6 +376,9 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
     const parsedSnapshot: DramaPipelineSnapshot = {version:1,stage:stage ?? "source",revision:1,inputRevisions:{},assets,references:storyboard ? [] : references,shots};
     const confirmedShots = useMemo(()=>storyboard ? readStoryboardDraft(confirmed)?.shots ?? [] : [],[storyboard,confirmed]);
     const videoSnapshot = { ...parsedSnapshot, references };
+    const confirmedContinuation=(!node.metadata?.dramaConfirmedVersionId?[]:
+        (episodePlanning?readEpisodeDraft(confirmed)?.episodes:readStoryboardDraft(confirmed)?.shots)??[])
+        .filter(item=>adoptedFollowUp.some(adopted=>adopted.id===item.id&&adopted.beforeVersion!==node.metadata?.dramaConfirmedVersionId&&adopted.value===JSON.stringify(item)));
     const effectiveStoryboardView = workspaceMode ? (workspaceTab==="video"?"video":"shots") : storyboardView;
     const videoInputs = effectiveStoryboardView==="video"?confirmedShots.map(shot => buildDramaVideoInput(videoSnapshot, shot,linkedEpisodes.find(ep=>ep.id===shot.episodeId)?.title)):[];
 
@@ -589,6 +603,22 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
             "thin-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-1" : "contents"}
             onMouseDown={inlineEditor ? event => event.stopPropagation() : undefined}
             onPointerDown={inlineEditor ? event => event.stopPropagation() : undefined}>
+        {confirmedContinuation.length>0&&(!workspaceMode||workspaceTab==="editor"||workspaceTab==="runs")&&
+            <div className="flex flex-wrap gap-2">
+                {episodePlanning&&onContinueEpisode?confirmedContinuation.map(item=>
+                    <Button key={item.id} size="small" style={control} disabled={generating||versionBusy}
+                        onClick={()=>void onContinueEpisode(item.id).catch(error=>reportError("continue-episode",error,"无法打开分镜工作台"))}>
+                        为 {"title" in item?item.title:item.id} 生成分镜候选
+                    </Button>):null}
+                {storyboard&&(!workspaceMode||navigateStoryboardEditor)?
+                    <Button size="small" style={control} disabled={generating||versionBusy||videoEditing} onClick={()=>{
+                        const ids=confirmedContinuation.map(item=>item.id);
+                        const first=confirmedShots.find(shot=>shot.id===ids[0]);
+                        if(!first)return;
+                        if(workspaceMode)navigateStoryboardEditor?.({episodeId:first.episodeId,videoShotIds:ids});
+                        else{setLocalVideoSelection(ids);setStoryboardView("video");}
+                    }}>为已采用镜头生成视频提示词</Button>:null}
+            </div>}
         {(!workspaceMode||workspaceTab==="editor"||workspaceTab==="video") && <>
         {inlineEditor ? <div className={assetEditorExpanded
             ? episodePlanning||storyboard||assetPlanning&&workspaceMode ? "flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden" : "thin-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1"
@@ -729,6 +759,7 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                         <DramaBatchConfigPanel productionStyle={productionStyle} confirmedRevisionId={node.metadata?.dramaConfirmedVersionId}
                             promptDrafts={projectId&&onAdoptVideoPrompts?{projectId,nodeId:node.id,beforeRequest:onBeforeDramaRun,onAdopt:onAdoptVideoPrompts}:undefined}
                             inputs={videoInputs} episodes={linkedEpisodes} initialEpisodeId={selectedEpisode}
+                            initialShotIds={scopeFocus?.[0]?.videoShotIds??localVideoSelection}
                             configs={videoConfigs}
                             canLocate={id=>shots.some(shot=>shot.id===id)}
                             onLocate={!workspaceMode||navigateStoryboardEditor?(id,episodeId)=>{
@@ -1146,7 +1177,7 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                      item.id===id&&item.changed&&!item.conflict&&!item.adopted))} onClick={()=>void runAction("正在合入所选分镜差异",async()=>{
                  try{
                      if(!onAdoptDramaRun)throw Error("候选采用服务未连接");
-                     await onAdoptDramaRun(`${runPath}/${encodeURIComponent(run.id)}/adopt`,selectedCandidates[run.id]);
+                     rememberAdoption(await onAdoptDramaRun(`${runPath}/${encodeURIComponent(run.id)}/adopt`,selectedCandidates[run.id]));
                  }catch(error){reportError("adopt-run:"+run.id,error,"候选采用失败，请刷新差异预览");return;}
                  setSelectedCandidates(current=>({...current,[run.id]:[]}));
                  setRunPreviews(current=>{const next={...current};delete next[run.id];return next;});
@@ -1167,7 +1198,7 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                      if(feedbackApi&&!task)throw Error("请等待当前操作完成");
                      candidateMutationRef.current=true;candidateReadEpoch.current++;setCandidateMutationBusy(true);
                      try{
-                         await onAdoptDramaRun(`${runPath}/${encodeURIComponent(run.id)}/adopt`,undefined,candidateRevision(run),review);
+                         rememberAdoption(await onAdoptDramaRun(`${runPath}/${encodeURIComponent(run.id)}/adopt`,undefined,candidateRevision(run),review));
                          setRuns(current=>current.map(item=>item.id===run.id?{...item,status:"adopted"}:item));
                          report("adopt-run:"+run.id,"success","已合入候选草案，请检查后确认版本");
                          try{
@@ -1181,7 +1212,7 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                  runPreviews[run.id].fullAdoptBlocked)} onClick={()=>void runAction("正在合入候选草案",async()=>{
                  try{
                      if(!onAdoptDramaRun)throw Error("候选采用服务未连接");
-                     await onAdoptDramaRun(`${runPath}/${encodeURIComponent(run.id)}/adopt`);
+                     rememberAdoption(await onAdoptDramaRun(`${runPath}/${encodeURIComponent(run.id)}/adopt`));
                      setRuns(current=>current.map(item=>item.id===run.id?{...item,status:"adopted"}:item));
                      report("adopt-run:"+run.id,"success","已合入候选草案，请检查后确认版本");
                  }catch(error){reportError("adopt-run:"+run.id,error,"候选采用失败，请刷新差异预览");return;}

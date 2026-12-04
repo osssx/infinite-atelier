@@ -301,7 +301,7 @@ export function DramaCreativeWorkspace({projectId,nodeId,kind,focus,versionConfi
      <DramaFeedbackContext.Provider value={feedback.context}>
      <DramaWorkspaceExitGuardContext.Provider value={()=>{if(pending.current.size||busyRef.current||reviewBusyRef.current||operationLockedRef.current)throw Error("存在未保存修改或正在执行操作，请先完成当前操作。");}}>
      <DramaStoryboardScopeContext.Provider value={kind==="storyboard"?storyboardScope:null}>
-     <DramaStoryboardNavigationContext.Provider value={kind==="storyboard"?(focus)=>{if(focus)storyboardScope[1](focus);request("editor");}:null}>
+     <DramaStoryboardNavigationContext.Provider value={kind==="storyboard"?(focus)=>{if(focus)storyboardScope[1](focus);request(focus?.videoShotIds?.length?"video":"editor");}:null}>
      <AssetDirectoryContext.Provider value={assetMode?assetDirectory:null}>
      <AssetReviewContext.Provider value={assetMode?assetReview:null}>
      <AssetReviewBusyContext.Provider value={assetMode?updateReviewBusy:null}>

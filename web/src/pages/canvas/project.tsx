@@ -1,3 +1,5 @@
+import {applyDramaProduction,buildDramaVideoInput,dramaVideoMissingReferenceIds} from "@/features/canvas-assistant/drama-pipeline-media";
+import {auditDramaProduction} from "@/features/canvas-assistant/drama-production-audit";
 import type { CanvasBackendProject } from "@/features/backend-sync/canvas-api";
 import {flushSync} from "react-dom";
 import type { WheelZoomDirection } from "@/lib/canvas/canvas-wheel-pressure";
@@ -4425,10 +4427,17 @@ function AtelierCanvasPage() {
                 onConfirmVersion={draft => confirmDramaVersion(panelNode.id,draft)}
                 onBeforeDramaRun={() => awaitCanvasStorePersistence(projectId)}
                 onAdoptDramaRun={async (path,shotIds,expectedRevision,episodeReview) => {
-                    await commitAssistantCanvasGraphWithSaveBarrier(projectId, ({assertCurrent}) => {
+                    const adopted=await commitAssistantCanvasGraphWithSaveBarrier(projectId, ({assertCurrent}) => {
                         assertCurrent();
                         return canvasApi<CanvasBackendProject>(path,"POST",{shotIds,expectedRevision,...episodeReview});
                     }, {textVersionNodeId:panelNode.id});
+                    return (adopted.document.nodes as CanvasNodeData[]).find(item=>item.id===panelNode.id)?.metadata?.dramaDraft;
+                }}
+                onContinueEpisode={async episodeId=>{
+                    const boardIds=new Set(connections.filter(edge=>edge.fromNodeId===panelNode.id&&
+                        nodesRef.current.some(item=>item.id===edge.toNodeId&&item.type==="drama:storyboard")).map(edge=>edge.toNodeId));
+                    if(boardIds.size!==1)throw Error("请为此剧集规划连接一个分镜节点。");
+                    await openCreativeWorkspace([...boardIds][0],{episodeId});
                 }}
                 onAdoptVideoPrompts={async(path,command)=>{
                     await commitAssistantCanvasGraphWithSaveBarrier(projectId,({assertCurrent})=>{
@@ -4705,6 +4714,49 @@ function AtelierCanvasPage() {
                     onClose={()=>setAssistantOpen(false)} sessions={chatSessions} setSessions={setChatSessions}
                     activeChatId={activeChatId} setActiveChatId={setActiveChatId}
                     selectedNodes={assistantSelectedNodes} getContext={getAssistantContext} getResourceReferences={getAssistantResourceReferences}
+                    openDramaImpactTarget={async(sourceId,kind,id)=>{
+                        if(kind==="config"){
+                            const target=nodesRef.current.find(item=>item.id===id&&item.metadata?.dramaVideoSource);
+                            if(!target)throw Error("对应视频配置已不存在。");
+                            setSelectedNodeIds(new Set([id]));setSelectedConnectionId(null);setDialogNodeId(id);
+                            return;
+                        }
+                        const ids=nodesRef.current.filter(item=>item.type===(kind==="episode"?"drama:episodes":"drama:storyboard")).map(item=>item.id);
+                        await ensureCreativeNodesLoaded(projectId,ids);
+                        const live=useCanvasStore.getState().openProject(projectId)?.nodes??[];
+                        const targets=live.filter(item=>ids.includes(item.id)&&(kind==="episode"?
+                            readEpisodeDraft(item.metadata?.dramaConfirmed??"")?.episodes.some(episode=>episode.id===id):
+                            readStoryboardDraft(item.metadata?.dramaConfirmed??"")?.shots.some(shot=>shot.id===id)));
+                        const chosen=targets.find(item=>item.id===sourceId)??(targets.length===1?targets[0]:undefined);
+                        if(!chosen)throw Error("无法唯一定位已确认的创作条目，请人工核对。");
+                        await openCreativeWorkspace(chosen.id,kind==="episode"?{episodeId:id}:{shotId:id});
+                    }}
+                    preflightDramaImpact={async id=>{
+                        const source=nodesRef.current.find(item=>item.id===id)?.metadata?.dramaVideoSource;
+                        if(!source)throw Error("对应视频配置缺少分镜来源。");
+                        const upstream=connectionsRef.current.filter(edge=>edge.toNodeId===source.nodeId)
+                            .map(edge=>nodesRef.current.find(item=>item.id===edge.fromNodeId))
+                            .filter(item=>item?.type==="drama:assets");
+                        if(upstream.length!==1||!upstream[0])throw Error("请在分镜工作台核对关联的资产规划。");
+                        const assetId=upstream[0].id;
+                        await ensureCreativeNodesLoaded(projectId,[source.nodeId,assetId]);
+                        const live=useCanvasStore.getState().openProject(projectId)?.nodes??[];
+                        const board=live.find(item=>item.id===source.nodeId);
+                        const assetNode=live.find(item=>item.id===assetId);
+                        const shots=readStoryboardDraft(board?.metadata?.dramaConfirmed??"")?.shots??[];
+                        const shot=shots.find(item=>item.id===source.shot);
+                        const assets=readAssetDraft(assetNode?.metadata?.dramaConfirmed??"")?.assets;
+                        if(!shot||!assets||!board?.metadata?.dramaConfirmedVersionId)throw Error("请先确认分镜和资产版本。");
+                        const snapshot={version:1 as const,stage:"storyboard" as const,revision:1,inputRevisions:{},assets,shots,
+                            references:assetNode?.metadata?.dramaAssetReferences??[]};
+                        const input=buildDramaVideoInput(snapshot,shot);
+                        const setting=board.metadata.dramaShotProduction?.[shot.id];
+                        const result=await auditDramaProduction(setting?applyDramaProduction(input,setting):input,effectiveConfig,{
+                            setting,visualStyle:source.visualStyle,sourceRevisionId:board.metadata.dramaConfirmedVersionId,
+                            missingReferenceIds:dramaVideoMissingReferenceIds(snapshot,shot)
+                        });
+                        return result.ready?"来源镜头预检通过":result.error??"来源镜头预检未通过，请打开配置核对。";
+                    }}
                     getWorkflowTemplates={getAssistantWorkflowTemplates} getCanvasCenter={getCanvasCenter}
                     assertCanvasCurrent={()=>{if(activeProjectIdRef.current!==projectId)throw Error("画布项目已切换，请重新生成 Task 预览");}}
                     persistCanvasContext={()=>awaitCanvasStorePersistence(projectId)}

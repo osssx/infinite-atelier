@@ -1,3 +1,4 @@
+import {CanvasAssistantDramaImpact,type DramaImpactTarget} from "./canvas-assistant-drama-impact";
 import type {FrozenCanvasEditContext} from "./canvas-edit-authorization";
 import {Fragment,useCallback,useEffect,useMemo,useRef,useState,type CSSProperties,type Dispatch,type SetStateAction} from "react";
 import {Modal} from "antd";
@@ -77,6 +78,8 @@ type Props={
  activeChatId:string|null;setActiveChatId:Dispatch<SetStateAction<string|null>>;
    selectedNodes:Choice[];getContext:(ids:string[],scope:AssistantContextScope)=>AssistantContextResult;
    getCanvasCenter?:()=>{x:number;y:number};
+   openDramaImpactTarget?:(nodeId:string,kind:DramaImpactTarget,id:string)=>Promise<void>;
+   preflightDramaImpact?:(id:string)=>Promise<string>;
    /** Re-checks the send-time graph fence immediately before Task commit. */
    assertCanvasCurrent?:()=>void;
    persistCanvasContext?:()=>Promise<void>;
@@ -434,7 +437,7 @@ function confirmAssistantTaskJob(step:AssistantTaskFrozenJob,payload:Record<stri
   if(signal.aborted)onAbort();
  });
 }
-export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessions,setSessions,activeChatId,setActiveChatId,selectedNodes,getContext,getResourceReferences,getWorkflowTemplates,onApplyActions,freezeCanvasEdit,prepareCanvasEdit,onRunActions,getCanvasCenter,assertCanvasCurrent,persistCanvasContext,config,comfyInstanceId}:Props){
+export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessions,setSessions,activeChatId,setActiveChatId,selectedNodes,getContext,getResourceReferences,getWorkflowTemplates,onApplyActions,freezeCanvasEdit,prepareCanvasEdit,onRunActions,getCanvasCenter,assertCanvasCurrent,persistCanvasContext,config,comfyInstanceId,openDramaImpactTarget,preflightDramaImpact}:Props){
   const themeName=useThemeStore(state=>state.theme);
   const theme=canvasThemes[themeName];
   const [draft,setDraft]=useState(""); const [modelRef,setModelRef]=useState(config.textModel);
@@ -1441,6 +1444,10 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
      const transcript=event.currentTarget;
      followOutputRef.current=transcript.scrollHeight-transcript.scrollTop-transcript.clientHeight<48;
     }}>
+    {selectedNodes.filter(node=>["drama:source","drama:assets","drama:episodes","drama:storyboard"].includes(node.type??"")).map(node=>
+     <CanvasAssistantDramaImpact key={node.id} projectId={projectId} nodeId={node.id} title={node.title}
+      openTarget={openDramaImpactTarget?(kind,id)=>openDramaImpactTarget(node.id,kind,id):undefined}
+      preflight={preflightDramaImpact}/>)}
     {conversationError?<p role="status">{conversationError}</p>:null}
     {loadedHistory?.nextBefore?<button type="button" disabled={historyLoading} onClick={()=>void loadOlderHistory()}>加载更早消息</button>:null}
     {!session||!renderedMessages.length?(

@@ -20,12 +20,12 @@ const inputs:DramaVideoInput[]=Array.from({length:20},(_,i)=>({
 const roots:Root[]=[];
 beforeEach(()=>{vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);mock.audit.mockReset();mock.audit.mockImplementation(async(input:DramaVideoInput)=>({ready:true,input}));});
 afterEach(async()=>{for(const root of roots)await act(async()=>root.unmount());roots.length=0;document.body.replaceChildren();vi.unstubAllGlobals();});
-async function mount(){
+async function mount(initialShotIds?:string[]){
  const el=document.createElement("div");document.body.append(el);const root=createRoot(el);roots.push(root);
  const create=vi.fn((items:DramaVideoInput[])=>({createdShotIds:items.map(item=>item.shot.id),failures:[] as {shotId:string;error:string}[]})),group=vi.fn(async()=>{}),locate=vi.fn();
  const configs=new Map([["s0",{id:"cfg0"} as CanvasNodeData],["s1",{id:"cfg1"} as CanvasNodeData]]);
  const render=async(data=inputs,revision="v1",disabled=false,production?:Record<string,DramaShotProduction>)=>act(async()=>root.render(<DramaBatchConfigPanel inputs={data} episodes={episodes} production={production}
-  configs={configs} missingFor={()=>[]} disabled={disabled} theme={canvasThemes.dark} confirmedRevisionId={revision}
+  initialShotIds={initialShotIds} configs={configs} missingFor={()=>[]} disabled={disabled} theme={canvasThemes.dark} confirmedRevisionId={revision}
   onCreateSelected={create} onCreateBatch={group} onLocate={locate} canLocate={id=>id!=="s19"}/>));
  await render();
  const button=(name:string)=>[...el.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()===name)!;
@@ -124,4 +124,15 @@ it("invalidates passed audits after the confirmed revision changes and isolates 
  expect(h.group).toHaveBeenCalledWith(["s0","s1"]);
  expect(h.create).not.toHaveBeenCalled();
  await h.click(h.button("批量创建视频配置"));expect(h.el.textContent).toContain("已选 1 镜");
+});
+
+it("prefills adopted shots including existing configs without triggering any work",async()=>{
+ const h=await mount(["s0","s2"]);
+ expect(h.el.textContent).toContain("已选 2 镜");
+ expect(h.el.querySelector<HTMLInputElement>('input[aria-label="选择镜头 1 · 镜头内容 0"]')?.checked).toBe(true);
+ expect(h.el.querySelector<HTMLInputElement>('input[aria-label="选择镜头 2 · 镜头内容 1"]')?.checked).toBe(false);
+ expect(h.el.querySelector<HTMLInputElement>('input[aria-label="选择镜头 3 · 镜头内容 2"]')?.checked).toBe(true);
+ expect(mock.audit).not.toHaveBeenCalled();
+ expect(h.create).not.toHaveBeenCalled();
+ expect(h.group).not.toHaveBeenCalled();
 });

@@ -1,3 +1,5 @@
+import {ensureSqliteModelChannelForExecution,modelChannelProvider} from "@/features/backend-sync/model-channel-autoroute";
+import {modelOptionName,resolveModelChannel,useEffectiveConfig} from "@/stores/use-config-store";
 import {useEffect,useRef,useState} from "react";
 import {nanoid} from "nanoid";
 import {canvasApi} from "@/features/backend-sync/canvas-api";
@@ -42,6 +44,10 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
  frozenStep?:{id:string;actionDigest:string}|null;
  getCanvasCenter?:()=>{x:number;y:number};onPrepared?:()=>Promise<void>
 }){
+ const config=useEffectiveConfig();
+ const [selectedIssues,setSelectedIssues]=useState<string[]>([]);
+ const [draft,setDraft]=useState<{snapshotDigest:string;candidates:{shotId:string;title:string;before:string;after:string}[]}|null>(null);
+ const submission=useRef<{key:string;requestId:string}|null>(null);
  const [expanded,setExpanded]=useState(false);
  const [review,setReview]=useState<StoryEventReview|null>(null);
  const [busy,setBusy]=useState(false);
@@ -52,6 +58,7 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
  const currentReview=review?.taskId===taskId&&review.turnMessageId===turnMessageId?review:null;
  useEffect(()=>{
   token.current++;setExpanded(false);setReview(null);setCheckedDigest(null);
+  setSelectedIssues([]);setDraft(null);submission.current=null;
   setBusy(false);setError("");
  },[scope]);
  useEffect(()=>()=>{token.current++;},[]);
@@ -149,6 +156,27 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
     (e instanceof Error?e.message:"来源不完整或审核失效"));
   }finally{if(serial===token.current)setBusy(false);}
  };
+ const generateRevision=async()=>{
+  if(disabled||readOnly||busy||!currentReview||!turnMessageId||!selectedIssues.length)return;
+  const serial=++token.current;setBusy(true);setError("");
+  try{
+   const channel=resolveModelChannel(config,config.textModel);
+   const provider=modelChannelProvider(channel,"text");
+   if(!channel||!provider||provider==="volcengine_ark")throw Error("请配置可用的文本模型。");
+   await ensureSqliteModelChannelForExecution(channel,provider);
+   if(serial!==token.current)return;
+   const key=JSON.stringify([currentReview.snapshotDigest,selectedIssues,channel.id,config.textModel]);
+   const requestId=submission.current?.key===key?submission.current.requestId:nanoid();
+   submission.current={key,requestId};
+   const value=await canvasApi<NonNullable<typeof draft>>(endpoint.replace(/review$/,"revision-draft"),"POST",{
+    requestId,turnMessageId,snapshotDigest:currentReview.snapshotDigest,eventIds:selectedIssues,
+    channelId:channel.id,provider,baseUrl:channel.baseUrl,model:modelOptionName(config.textModel)
+   });
+   if(serial===token.current&&value.snapshotDigest===currentReview.snapshotDigest)setDraft(value);
+  }catch(cause){
+   if(serial===token.current)setError("无法生成修订草稿。请核对文本模型和最新审核版本。"+(cause instanceof Error?" "+cause.message:""));
+  }finally{if(serial===token.current)setBusy(false);}
+ };
  const status=(e:StoryEventComparison)=>e.warnings.includes("prior_story_event_order_changed")?"顺序变化":
   !e.detected?"修订中未观察到":e.warnings.length?"需复核":"候选保留";
  return <div aria-label="剧情事件审核" className="mt-2 rounded-md border p-2 text-[11px]"
@@ -172,8 +200,18 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
       style={{borderColor:"var(--assistant-border)"}}>
       <p className="font-medium">{item.label}</p>
       <p>原第 {item.sourceShotIndex} 镜 → {item.revisionShotIndex===null?"修订缺失":"修订第 "+item.revisionShotIndex+" 镜"} · {status(item)}</p>
+      {item.decision==="request_revision"&&<p>
+       {item.revisionShotIndex===null?"修订建议：补回原镜头的遗漏事件。":
+        item.warnings.includes("prior_story_event_order_changed")?"修订建议：按原分镜恢复事件先后关系。":
+        "修订建议：核对对应镜头，保留已确认的角色和剧情设定。"}
+      </p>}
       <p>{item.decision==="pending"?"待编辑审核":
        item.decision==="request_revision"?"已标记需要修订":"已查看候选（非正式批准）"}</p>
+      {item.decision==="request_revision"&&!readOnly?<label className="flex items-center gap-2">
+       <input type="checkbox" disabled={disabled||busy} checked={selectedIssues.includes(item.eventId)}
+        onChange={()=>setSelectedIssues(ids=>ids.includes(item.eventId)?ids.filter(id=>id!==item.eventId):[...ids,item.eventId])}/>
+       纳入本次修订
+      </label>:null}
       {item.decision==="pending"&&!readOnly?<div className="mt-1 flex flex-wrap gap-2">
        <button type="button" className="canvas-assistant-link" disabled={disabled||busy}
         aria-label={"已查看事件："+item.label}
@@ -184,6 +222,16 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
       </div>:null}
      </li>)}
     </ul>:<p>当前版本没有可提取的关键事件，不能自动宣称剧情一致。</p>}
+    {!readOnly&&currentReview.comparison.some(item=>item.decision==="request_revision")?
+     <button type="button" className="canvas-assistant-task-primary-action" disabled={disabled||busy||!selectedIssues.length||selectedIssues.length>12}
+      onClick={()=>void generateRevision()}>生成所选问题的修订草稿</button>:null}
+    {draft?.snapshotDigest===currentReview.snapshotDigest?<section aria-label="定向修订草稿">
+     {draft.candidates.map(candidate=><details key={candidate.shotId} className="mt-2">
+      <summary>{candidate.title} · 对比草稿</summary>
+      <p className="whitespace-pre-wrap">修订前：{candidate.before}</p>
+      <p className="whitespace-pre-wrap">修订候选：{candidate.after}</p>
+     </details>)}
+    </section>:null}
     <p>审核记录：{currentReview.reviewStatus==="recorded_only"?"事件均已记录编辑决定":
      currentReview.reviewStatus==="no_source_candidates"?"没有事件候选":"仍有事件待审核"}。
      {storyReviewReadiness(currentReview).reason}。</p>

@@ -40,7 +40,7 @@ const cards=(which)=>{
 const vault={get:()=>({provider:"openai_compatible",hasKey:true,keyVersion:"v1"}),
  withSecretVersion:(_v,fn)=>fn(Buffer.from("placeholder-fixture-key"))};
 async function setup(t,{sourcePolicy=empty,currentPolicy=empty,sourceActions=cards("original"),
- revisedActions=cards("omitted")}={}){
+ revisedActions=cards("omitted"),revisionReply}={}){
  const db=new DatabaseSync(":memory:");initializeSchema(db);
  const projectId="p49i";
  createProject(db,{id:projectId,document:{nodes:[
@@ -51,7 +51,11 @@ async function setup(t,{sourcePolicy=empty,currentPolicy=empty,sourceActions=car
  let count=0;
  const app=buildApp({db,authorize:()=>true,
   assistantChat:createAssistantChatService({vault,maxRetries:0,
-   compatibleUpstreamCall:async()=>response(count++===0?sourceActions:revisedActions)})});
+   compatibleUpstreamCall:async(_url,options)=>{
+    const index=count++;
+    if(index>=2&&revisionReply)return revisionReply(JSON.parse(options.body));
+    return response(index===0?sourceActions:revisedActions);
+   }})});
  t.after(async()=>{await app.close();db.close()});
  const uri="/api/v1/projects/"+projectId+"/assistant";
  const turn=async(messageId,text,policy,requestId)=>{
@@ -564,4 +568,32 @@ test("P4.9i stale semantic revision invalidates snapshot even if model drafts an
  const bad=await f.decide(decision(v));
  assert.equal(bad.status,409);
  assert.equal(bad.body.code,"assistant_story_review_snapshot_stale");
+});
+
+test("targeted revision generates only selected review candidates and leaves the canvas untouched",async t=>{
+ const f=await setup(t,{revisionReply:body=>{
+  const payload=body.messages.at(-1).content;
+  assert.match(payload,/original-3/);
+  assert.doesNotMatch(payload,/晨光森林|暴雨石桥|PRIVATE_STORY_CANVAS_CONTENT_NOT_AUTHORIZED/);
+  return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+   candidates:[{shotId:"original-3",prompt:"小兔把星星放回天空，大家团聚。"}]
+  })}}]});
+ }});
+ const before=(await f.preview()).body;
+ assert.equal((await f.decide(decision(before))).status,200);
+ const path=f.base.replace(/review$/,"revision-draft");
+ const payload={turnMessageId:"revision-turn",snapshotDigest:before.snapshotDigest,
+  eventIds:["star_returns_to_sky"],requestId:"draft-r1",channelId:"c",provider:"openai_compatible",
+  baseUrl:"http://127.0.0.1:8188/v1",model:"mock"};
+ const submit=body=>f.app.inject({method:"POST",url:path,payload:body});
+ assert.equal((await submit({...payload,eventIds:["star_found_in_forest"]})).statusCode,422);
+ assert.equal((await submit({...payload,snapshotDigest:"a".repeat(64)})).statusCode,409);
+ assert.equal(f.posts,2);
+ const result=await submit(payload);
+ assert.equal(result.statusCode,200,result.body);
+ assert.deepEqual(result.json().candidates.map(item=>item.shotId),["original-3"]);
+ assert.equal((await submit(payload)).statusCode,200);
+ assert.equal(f.posts,3);
+ assert.equal(f.db.prepare("SELECT COUNT(*) n FROM assistant_task_steps").get().n,0);
+ assert.equal(f.db.prepare("SELECT revision FROM projects WHERE id=?").get(f.projectId).revision,before.projectRevision);
 });

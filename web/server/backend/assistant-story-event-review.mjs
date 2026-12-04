@@ -175,6 +175,31 @@ export function inspectAssistantStoryEventReview(db,{projectId,taskId,turnMessag
   semanticReview:"pending",canvasExecutionAuthorized:false,taskCompletionAuthorized:false};
 }
 
+export function resolveAssistantStoryRevisionTargets(db,{projectId,taskId,turnMessageId,snapshotDigest,eventIds}){
+ const review=inspectAssistantStoryEventReview(db,{projectId,taskId,turnMessageId});
+ if(review.snapshotDigest!==snapshotDigest)fail("assistant_story_review_snapshot_stale");
+ const matches=eventIds.map(id=>review.comparison.find(item=>item.eventId===id));
+ if(matches.some(item=>!item||item.decision!=="request_revision"))fail("assistant_story_review_invalid",422);
+ const revisionRow=db.prepare("SELECT response_json,status FROM assistant_task_commands WHERE task_id=? AND request_id=?")
+  .get(taskId,review.revision.requestId);
+ const baselineRow=db.prepare("SELECT response_json,status FROM assistant_task_commands WHERE task_id=? AND request_id=?")
+  .get(taskId,review.source.requestId);
+ const revision=completedActions(revisionRow),baseline=completedActions(baselineRow);
+ const targets=new Map();
+ for(const issue of matches){
+  const index=issue.revisionShotIndex??issue.sourceShotIndex;
+  const source=issue.revisionShotIndex===null?"original":"revision";
+  const shot=(source==="original"?baseline:revision)?.[index-1];
+  if(!shot)fail("assistant_story_review_invalid_source");
+  const shotId=source+"-"+index;
+  const target=targets.get(shotId)??{shotId,title:shot.title,text:shot.content,issues:[]};
+  target.issues.push({label:issue.label,reason:issue.warnings.join("、"),
+   suggestion:issue.revisionShotIndex===null?"在候选镜头中补回缺失事件":"以已检查的事件和顺序为依据修订候选镜头"});
+  targets.set(shotId,target);
+ }
+ return [...targets.values()];
+}
+
 /** Read-only pre-apply source check for a previously frozen Agent Canvas Step.
  * It does NOT sign a grant, approve a Step, or bypass execution checks.
  * Unsupported/plain Canvas steps deliberately fail closed.

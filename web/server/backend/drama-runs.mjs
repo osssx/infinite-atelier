@@ -62,7 +62,7 @@ export function importDramaRuns(db,projectId,document,runs){
  }
 }
 
-function gather(document,nodeId,episodeId,scope={}){
+export function gatherDramaRunSources(document,nodeId,episodeId,scope={}){
  const node=document.nodes.find(item=>item.id===nodeId&&["drama:storyboard","drama:episodes"].includes(item.type));
  if(!node)throw fail("drama_storyboard_not_found",404);
  const upstream=(target,type)=>{
@@ -256,7 +256,7 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
     if(existing.fingerprint!==fingerprint)throw fail("drama_run_id_conflict");
     return null;
    }
-   const {input,baseline,revisions}=gather(project.document,nodeId,episodeId,scope);
+   const {input,baseline,revisions}=gatherDramaRunSources(project.document,nodeId,episodeId,scope);
    const frozen={input,baseline,config,revisions};
    db.prepare("INSERT INTO drama_runs VALUES(?,?,?,?,?,?,'running',NULL,NULL)")
     .run(projectId,requestId,nodeId,episodeId,fingerprint,stableJson(frozen));
@@ -327,12 +327,12 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
    const frozen=JSON.parse(row.frozen),candidate=row.candidate?JSON.parse(row.candidate):null;
    if(frozen.input.stage==="episodes"){
     if(!candidate?.episodes||row.state!=="ready")throw fail("drama_candidate_not_ready");
-    const gathered=gather(project.document,row.node_id,row.episode_id,frozen.input.scope);
+    const gathered=gatherDramaRunSources(project.document,row.node_id,row.episode_id,frozen.input.scope);
     const {full,...review}=episodeAdoptionPlan(project,row,frozen,candidate,gathered);
     return {runId:id,status:row.state,stage:"episodes",...review};
    }
    if(!candidate?.shots||row.state==="running")throw fail("drama_candidate_not_ready");
-   const {input,baseline}=gather(project.document,row.node_id,row.episode_id,frozen.input.scope);
+   const {input,baseline}=gatherDramaRunSources(project.document,row.node_id,row.episode_id,frozen.input.scope);
    const diff=planDramaShotDiff({baseline:frozen.baseline,current:baseline,candidate:candidate.shots,
     adoptedShotIds:candidate.adoptedShotIds,adoptedRemovedShotIds:candidate.adoptedRemovedShotIds});
    const sourceChanged=digest(input)!==digest(frozen.input);
@@ -355,7 +355,7 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
     }
     if(row.state!=="ready")throw fail("drama_candidate_not_ready");
     const frozen=JSON.parse(row.frozen);
-    const gathered=gather(project.document,row.node_id,row.episode_id,frozen.input.scope);
+    const gathered=gatherDramaRunSources(project.document,row.node_id,row.episode_id,frozen.input.scope);
     const {node,input,baseline,parsed,contains}=gathered;
     if(digest(input)!==digest(frozen.input))throw fail("drama_candidate_conflict");
     const candidate=JSON.parse(row.candidate);

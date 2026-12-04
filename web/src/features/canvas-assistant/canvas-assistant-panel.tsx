@@ -108,7 +108,8 @@ const executionLabels:Record<string,string>={
 const executionStatuses:Record<string,string>={
  running:"进行中",completed:"已完成",failed:"失败",cancelled:"已停止",interrupted:"请求中断",needs_reconcile:"结果待对账"
 };
-function AssistantExecutionProgress({steps}:{steps?:AssistantProgressStep[]}){
+type PromptProvenance={label:string;version:string|null};
+function AssistantExecutionProgress({steps,provenance}:{steps?:AssistantProgressStep[];provenance?:PromptProvenance[]}){
  const latest=steps?.at(-1);
  if(!latest)return null;
  return <details className="canvas-assistant-process canvas-assistant-progress">
@@ -128,6 +129,9 @@ function AssistantExecutionProgress({steps}:{steps?:AssistantProgressStep[]}){
     </span>
    </li>)}
   </ol>
+  {provenance?.length?<ul className="canvas-assistant-process-steps" aria-label="实际发送的资料">
+   {provenance.map(({label,version},index)=><li key={index}><span>{label}</span><span>{version??"版本未标注"}</span></li>)}
+  </ul>:null}
  </details>;
 }
 function AssistantReasoningPanel({reasoning}:{reasoning:AssistantReasoning}){
@@ -145,7 +149,7 @@ function AssistantReasoningPanel({reasoning}:{reasoning:AssistantReasoning}){
   </div>:null}
  </div>;
 }
-type DurableTurn={progress?:AssistantProgressStep[];turnId:string;userText:string;answer?:string;status:string;errorCode?:string;
+type DurableTurn={progress?:AssistantProgressStep[];provenance?:PromptProvenance[];turnId:string;userText:string;answer?:string;status:string;errorCode?:string;
  failureDetail?:{kind:string;diagnostic:{category:string;phase:string;httpStatus:number|null}}};
 const assistantFailureStages:Record<string,string>={
  initial:"首次模型请求",skill_tool_round:"工具回合",skill_fallback:"无工具回退",
@@ -518,6 +522,7 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
   mergeDurableTranscript(session?.messages??[],loadedHistory.turns):session?.messages??[];
  const progressByReply=new Map(loadedHistory?.turns.flatMap(turn=>
   turn.progress?.length?[[turn.turnId+"-reply",turn.progress] as const]:[]));
+ const provenanceByReply=new Map(loadedHistory?.turns.map(turn=>[turn.turnId+"-reply",turn.provenance]));
  const replyIds=new Set(renderedMessages.map(message=>message.id));
  useEffect(()=>{
   if(!open||!activeChatId)return;
@@ -1459,7 +1464,7 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
      <div className="canvas-assistant-message-list">
       {renderedMessages.map(item=>item.role==="error"?(
        <div key={item.id}>
-        <AssistantExecutionProgress steps={progressByReply.get(item.id)}/>
+        <AssistantExecutionProgress steps={progressByReply.get(item.id)} provenance={provenanceByReply.get(item.id)}/>
         <div className="canvas-assistant-error" role="status"><AlertCircle size={15} className="mt-[2px] shrink-0"/><span>{item.text}</span></div>
        </div>
       ):(
@@ -1470,7 +1475,7 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
          <div className="canvas-assistant-speaker">{item.role==="user"?"你":"AI 助手"}</div>
          {item.role==="assistant"&&reasoningByReply[item.id]?.text?
           <AssistantReasoningPanel reasoning={reasoningByReply[item.id]}/>:null}
-         <AssistantExecutionProgress steps={progressByReply.get(item.id)}/>
+         <AssistantExecutionProgress steps={progressByReply.get(item.id)} provenance={provenanceByReply.get(item.id)}/>
          <div className="canvas-assistant-bubble">
           {item.role==="assistant"?(
            <div className="canvas-assistant-markdown">

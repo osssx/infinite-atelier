@@ -1,3 +1,4 @@
+import {buildApp} from "./app.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
@@ -189,4 +190,58 @@ test("P1: two-episode shared assets, independent rerun, conflicts, config and hi
  assert.equal(service.get(restored.id,"conflicting-two").status,"ready");
  assert.equal(service.get(restored.id,"conflicting-two").candidate.shots[0].description,"Regenerated episode two");
  for(const blob of [older,current,manual])assert.ok((await blobStore.stat(blob.blobId)).byteSize>0);
+});
+
+test("video prompt drafts send only chosen materials and atomically adopt a subset",async t=>{
+ const {db}=fixture(t);
+ const first=shot("first","ep-one","First shot");
+ const second=shot("second","ep-two","Second shot");
+ const outside=shot("outside","ep-two","Unselected shot");
+ const nodes=[
+  {id:"story",type:"drama:source",metadata:{content:"Shared story",dramaDraft:"Shared story"}},
+  {id:"assets",type:"drama:assets",metadata:{dramaDraft:JSON.stringify(assetPlan)}},
+  {id:"episodes",type:"drama:episodes",metadata:{dramaDraft:JSON.stringify({episodes:[episode("ep-one"),episode("ep-two")]})}},
+  {id:"board",type:"drama:storyboard",metadata:{dramaDraft:JSON.stringify({shots:[first,second,outside]})}},
+ ];
+ const connections=[["story","assets"],["story","episodes"],["assets","board"],["episodes","board"]]
+  .map(([fromNodeId,toNodeId],i)=>({id:"flow-"+i,fromNodeId,toNodeId}));
+ createProject(db,{id:"prompts",document:{nodes,connections}});
+ for(const id of ["story","assets","episodes","board"])confirm(db,"prompts",id,id+"-v1");
+ let calls=0,invalid=false;
+ const app=buildApp({db,authorize:()=>true,assistantChat:async options=>{
+  options.providerPayloadGuard();options.onStep("model")();calls++;
+  assert.match(options.messages[0].content,/Main character/);
+  assert.doesNotMatch(options.messages[0].content,/Shared scene|Unselected shot/);
+  return {answer:JSON.stringify({candidates:[{shotId:"first",prompt:"First prompt"},
+   {shotId:invalid?"outside":"second",prompt:"Second prompt"}]})};
+ }});
+ try{
+  const path="/api/v1/projects/prompts/drama-pipeline/video-prompt";
+  const post=(suffix,payload)=>app.inject({method:"POST",url:path+suffix,payload});
+  const scope={nodeId:"board",shotIds:["first","second"]};
+  const preview=await post("/preview",scope);
+  assert.equal(preview.statusCode,200,preview.body);
+  assert.deepEqual(preview.json().sources.map(source=>source.label),["Hero","Home"]);
+  const command={...scope,token:preview.json().token,requestId:"prompt-run",sourceIds:["asset:hero"],
+   channelId:"openai",provider:"openai",model:"fixture"};
+  invalid=true;
+  assert.equal((await post("",{...command,requestId:"bad-scope"})).statusCode,422);
+  invalid=false;
+  const draft=await post("",command);
+  assert.equal(draft.statusCode,200,draft.body);
+  assert.equal((await post("",command)).statusCode,200);
+  assert.equal(calls,2);
+  const history=await app.inject({url:"/api/v1/projects/prompts/assistant/conversations/drama-video-prompts/turns"});
+  assert.ok(history.json().turns.some(turn=>turn.provenance?.some(source=>source.label==="Hero")));
+  const adoption={...scope,requestId:"prompt-run",selected:["second"],settings:[
+   {shotId:"second",sourceFingerprint:"fixture",mode:"text_to_video"}]};
+  update(db,"prompts","board",{dramaShotProduction:{first:{mode:"text_to_video",promptOverride:{text:"Manual",sourceFingerprint:"old"}}}});
+  assert.equal((await post("/adopt",adoption)).statusCode,409);
+  update(db,"prompts","board",{dramaShotProduction:{}});
+  const applied=await post("/adopt",adoption);
+  assert.equal(applied.statusCode,200,applied.body);
+  const production=node(getProject(db,"prompts").document,"board").metadata.dramaShotProduction;
+  assert.deepEqual(Object.keys(production),["second"]);
+  assert.equal(production.second.promptOverride.text,"Second prompt");
+ }finally{await app.close();}
 });

@@ -1,3 +1,4 @@
+import {DramaVideoPromptDrafts} from "./drama-video-prompt-drafts";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Button} from "antd";
 import type {CanvasTheme} from "@/lib/canvas-theme";
@@ -11,6 +12,7 @@ import {dramaVideoFeedback} from "./drama-video-feedback";
 import type {DramaBatchCreateResult} from "./drama-video-config";
 
 type Props={
+ promptDrafts?:{projectId:string;nodeId:string;beforeRequest?:()=>Promise<unknown>;onAdopt:(path:string,command:Record<string,unknown>)=>Promise<void>};
  inputs:DramaVideoInput[];episodes:{id:string;title:string;sequences?:{id:string;title:string}[]}[];
  configs?:ReadonlyMap<string,CanvasNodeData>;missingFor:(input:DramaVideoInput)=>string[];
  disabled:boolean;theme:CanvasTheme;production?:Record<string,DramaShotProduction>;
@@ -27,7 +29,7 @@ const errorText=(error:unknown)=>error instanceof Error?error.message:String(err
 
 /** Confirmed shots only. No model execution, automatic overwrite or implicit partial creation. */
 export function DramaBatchConfigPanel({inputs,episodes,configs,missingFor,disabled,theme,production={},productionStyle,
- confirmedRevisionId,initialEpisodeId,onCreateSelected,onCreateBatch,onLocate,canLocate}:Props){
+ confirmedRevisionId,initialEpisodeId,promptDrafts,onCreateSelected,onCreateBatch,onLocate,canLocate}:Props){
  const config=useEffectiveConfig();
  const [mode,setMode]=useState<"create"|"group">("create");
  const [episode,setEpisode]=useState(initialEpisodeId??"");
@@ -214,6 +216,8 @@ export function DramaBatchConfigPanel({inputs,episodes,configs,missingFor,disabl
   {summary&&<div data-drama-batch-result="" className="flex shrink-0 items-center gap-2"><div className="min-w-0 flex-1"><DramaInlineFeedback theme={theme} level={summary.level}>{summary.title}</DramaInlineFeedback></div>{summary.failedIds.length>0&&<Button size="small" style={control} disabled={lock} onClick={()=>{setEpisode("");setSequence("");setStatus("failed");setPage(0);}}>查看失败项</Button>}</div>}
   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t pt-3" style={{borderColor:theme.node.stroke}}>
    <div><strong>已选 {chosen.length} 镜</strong>{mode==="create"&&<span className="ml-2" style={muted}>通过 {passed.length} · 失败 {failed.length} · 待检 {chosen.length-passed.length-failed.length}</span>}</div>
+   {mode==="create"&&promptDrafts&&confirmedRevisionId?
+    <DramaVideoPromptDrafts {...promptDrafts} rows={chosen} theme={theme} style={productionStyle} disabled={lock}/>:null}
    <div className="flex flex-wrap gap-2">
     {mode==="create"?<><Button style={control} loading={busy} disabled={lock||!chosen.length} onClick={()=>void audit()}>预检所选镜头</Button>
      <Button style={dramaNodePrimary(theme)} disabled={lock||!passed.length} onClick={create}>创建通过的 {passed.length} 项</Button></>:

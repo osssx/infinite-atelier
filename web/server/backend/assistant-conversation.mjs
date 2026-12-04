@@ -14,7 +14,7 @@ const CHECKPOINT_BYTES=8*1024-1700;
 const SAFE_SKILL_FALLBACK_CODES=new Set(["assistant_skill_catalog_changed","assistant_skill_unavailable",
  "assistant_skill_context_too_large"]);
 const KNOWN_RESPONSE_FAILURES=["assistant_actions_invalid","assistant_actions_missing",
- "assistant_creative_content_incomplete","assistant_agent_tool_arguments_invalid",
+ "assistant_creative_content_incomplete","drama_prompt_candidate_invalid","assistant_agent_tool_arguments_invalid",
  "assistant_skill_tool_round_limit","assistant_agent_tool_round_limit"];
 const redactDurableText=value=>value.replace(/(?:sk-|Bearer\s+)[A-Za-z0-9_-]{16,}/gi,"[敏感值省略]")
  .replace(/((?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*)[^\s,;]+/gi,"$1[凭据省略]")
@@ -261,6 +261,7 @@ export function listConversationTurns(db,{projectId,chatSessionId,before=Number.
   const progress=calls.slice().reverse().flatMap(requestProgress);
   return {turnId:row.turn_id,userText:row.user_text,status,
    ...(progress.length?{progress}:{}),
+   ...(chatSessionId==="drama-video-prompts"&&response?.provenance?{provenance:response.provenance}:{}),
    ...(response?{answer:response.actions?.length?
     "助手已提出画布操作。此处没有可核验的执行结果，请查看画布或 Task 记录。":response.answer}:{}),
    ...(calls[0]?.error_code?{errorCode:calls[0].error_code}:{}),

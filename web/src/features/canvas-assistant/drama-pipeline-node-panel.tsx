@@ -77,7 +77,7 @@ function describeDramaValidation(errors: {code:string;shotId?:string;id?:string}
 
 export type DramaWorkspaceTab="editor"|"video"|"runs"|"history";
 
-export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, videoConfigs, onRefreshVideoConfig, onReviewVideoConfig, onOpenVideoConfig, onLocateVideoAsset, onCreateReferenceConfig, onPickCanvasImage, onCreateDramaShotGroup, onGenerateSketch, projectId, upstreamText = "", upstreamContext = "", upstreamArtifacts = [], supplementalEpisodes = [], assetUsage = {}, confirmedAssetPlan, savedAssetReferences, mergedReferences, legacyAssetPlanning = false, imageNodes = [], productionContext = "", productionStyle, onOpenVersions, onConfirmVersion, onBeforeDramaRun, onAdoptDramaRun, onMigrateDramaSequences, onAdoptDramaAssetCandidate, versionBusy = false, workspaceMode = false, workspaceTab = "editor", onPendingChange, initialEpisodeId, initialShotId }: {
+export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, videoConfigs, onRefreshVideoConfig, onReviewVideoConfig, onOpenVideoConfig, onLocateVideoAsset, onCreateReferenceConfig, onPickCanvasImage, onCreateDramaShotGroup, onGenerateSketch, projectId, upstreamText = "", upstreamContext = "", upstreamArtifacts = [], supplementalEpisodes = [], assetUsage = {}, confirmedAssetPlan, savedAssetReferences, mergedReferences, legacyAssetPlanning = false, imageNodes = [], productionContext = "", productionStyle, onOpenVersions, onConfirmVersion, onBeforeDramaRun, onAdoptDramaRun, onAdoptVideoPrompts, onMigrateDramaSequences, onAdoptDramaAssetCandidate, versionBusy = false, workspaceMode = false, workspaceTab = "editor", onPendingChange, initialEpisodeId, initialShotId }: {
     node: CanvasNodeData;
     onChange: (patch: Partial<CanvasNodeData["metadata"]>) => void;
     onCreateVideoConfigs?: (inputs: ReturnType<typeof buildDramaVideoInput>[], batch: boolean) => DramaBatchCreateResult|void;
@@ -106,6 +106,7 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
     onConfirmVersion?: (draft: string) => Promise<void>;
     onBeforeDramaRun?: () => Promise<unknown>;
     onAdoptDramaRun?: (path:string,shotIds?:string[],expectedRevision?:number,episodeReview?:EpisodeAdoptionSelection) => Promise<void>;
+    onAdoptVideoPrompts?: (path:string,command:Record<string,unknown>)=>Promise<void>;
     onMigrateDramaSequences?: (path:string,command:Record<string,unknown>) => Promise<void>;
     onAdoptDramaAssetCandidate?: (path:string,command:Record<string,unknown>) => Promise<(CanvasBackendProject&{mapping:AssetAdoptionMapping})|void>;
     versionBusy?: boolean;    /** Full editor only: host outside CanvasNode, no nested Modal. */
@@ -726,6 +727,7 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                     ?"flex min-h-0 min-w-0 flex-1 flex-col":"min-w-0"}>
                     <Suspense fallback={<p role="status">正在加载批量创建配置…</p>}>
                         <DramaBatchConfigPanel productionStyle={productionStyle} confirmedRevisionId={node.metadata?.dramaConfirmedVersionId}
+                            promptDrafts={projectId&&onAdoptVideoPrompts?{projectId,nodeId:node.id,beforeRequest:onBeforeDramaRun,onAdopt:onAdoptVideoPrompts}:undefined}
                             inputs={videoInputs} episodes={linkedEpisodes} initialEpisodeId={selectedEpisode}
                             configs={videoConfigs}
                             canLocate={id=>shots.some(shot=>shot.id===id)}

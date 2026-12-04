@@ -4430,6 +4430,12 @@ function AtelierCanvasPage() {
                         return canvasApi<CanvasBackendProject>(path,"POST",{shotIds,expectedRevision,...episodeReview});
                     }, {textVersionNodeId:panelNode.id});
                 }}
+                onAdoptVideoPrompts={async(path,command)=>{
+                    await commitAssistantCanvasGraphWithSaveBarrier(projectId,({assertCurrent})=>{
+                        assertCurrent();
+                        return canvasApi<CanvasBackendProject>(path,"POST",command);
+                    },{textVersionNodeId:panelNode.id});
+                }}
                 onMigrateDramaSequences={async(path,command)=>{
                     await commitAssistantCanvasGraphWithSaveBarrier(projectId,({assertCurrent})=>{
                         assertCurrent();

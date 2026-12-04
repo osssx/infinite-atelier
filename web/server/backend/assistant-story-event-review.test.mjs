@@ -595,5 +595,24 @@ test("targeted revision generates only selected review candidates and leaves the
  assert.equal((await submit(payload)).statusCode,200);
  assert.equal(f.posts,3);
  assert.equal(f.db.prepare("SELECT COUNT(*) n FROM assistant_task_steps").get().n,0);
+ const prepare=selectedShotIds=>f.app.inject({method:"POST",url:path+"/prepare-apply",payload:{
+  requestId:"adopt-r1",draftRequestId:payload.requestId,selectedShotIds,center:{x:0,y:0}
+ }});
+ assert.equal((await prepare(["original-1"])).statusCode,422);
+ const prepared=await prepare(["original-3"]);
+ assert.equal(prepared.statusCode,200,prepared.body);
+ assert.equal(prepared.json().status,"waiting_approval");
+ const stored=f.db.prepare("SELECT action_json FROM assistant_task_steps WHERE id=?").get(prepared.json().stepId);
+ assert.deepEqual(JSON.parse(stored.action_json).actions.map(action=>action.ref),["original-3"]);
+
  assert.equal(f.db.prepare("SELECT revision FROM projects WHERE id=?").get(f.projectId).revision,before.projectRevision);
+ const step=prepared.json();
+ const args={projectId:f.projectId,taskId:f.taskId,stepId:step.stepId,
+  expectedPlanVersion:1,actionDigest:step.actionDigest};
+ assert.equal(decideAssistantTaskStep(f.db,{...args,requestId:"adopt-approve",decision:"approve"}).status,"ready");
+ executeAssistantCanvasStep(f.db,{...args,requestId:"adopt-execute"});
+ const graph=JSON.parse(f.db.prepare("SELECT document_json FROM projects WHERE id=?").get(f.projectId).document_json);
+ assert.equal(graph.nodes.length,2);
+ assert.match(graph.nodes.find(item=>item.id!=="private").metadata.content,/小兔把星星放回天空/);
+
 });

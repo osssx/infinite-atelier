@@ -1,4 +1,5 @@
-import {resolveAssistantStoryRevisionTargets} from "./assistant-story-event-review.mjs";
+import {planAssistantCanvasStep} from "./assistant-task-canvas-executor.mjs";
+import {bindAssistantStoryRevisionDraft,resolveAssistantStoryRevisionTargets} from "./assistant-story-event-review.mjs";
 import {inspectVideoPromptSources,parseVideoPromptCandidates} from "./drama-video-prompt-candidates.mjs";
 import Fastify from "fastify";
 import {buildDramaStoryEditPrompt} from "./drama-story-edit.mjs";
@@ -1154,7 +1155,7 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
    resolveAssistantStoryRevisionTargets(db,input);
    const candidates=parseVideoPromptCandidates(result.answer,targets.map(target=>target.shotId));
    onStep("proposal")();
-   const response={answer:"已生成所选剧情检查项的分镜修订草稿。",snapshotDigest,candidates:candidates.map(({shotId,prompt})=>{
+   const response={answer:"已生成所选剧情检查项的分镜修订草稿。",taskId,turnMessageId,eventIds,snapshotDigest,candidates:candidates.map(({shotId,prompt})=>{
     const target=targets.find(item=>item.shotId===shotId);
     return {shotId,title:target.title,before:target.text,after:prompt};
    })};
@@ -1165,6 +1166,20 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
    failConversationRequest(db,request,code,error?.failureDetail);
    return reply.code(Number(error?.statusCode)||502).send({code});
   }
+ });
+ app.post("/api/v1/projects/:id/assistant/tasks/:taskId/story-events/revision-draft/prepare-apply",{schema:{
+  params:{type:"object",required:["id","taskId"],additionalProperties:false,properties:{id:idSchema,taskId:idSchema}},
+  body:{type:"object",additionalProperties:false,required:["requestId","draftRequestId","selectedShotIds","center"],
+   properties:{requestId:idSchema,draftRequestId:idSchema,
+    selectedShotIds:{type:"array",minItems:1,maxItems:12,uniqueItems:true,items:idSchema},
+    center:{type:"object",required:["x","y"],additionalProperties:false,properties:{x:{type:"number"},y:{type:"number"}}}}}
+ }},req=>{
+  const projectId=req.params.id,taskId=req.params.taskId;
+  const {requestId,draftRequestId,selectedShotIds,center}=req.body;
+  const storyRevisionDraft={draftRequestId,selectedShotIds};
+  const review=bindAssistantStoryRevisionDraft(db,{projectId,taskId,...storyRevisionDraft});
+  return planAssistantCanvasStep(db,{projectId,taskId,requestId,center,storyRevisionDraft,
+   actions:review.actions,expectedPlanVersion:review.planVersion,expectedProjectRevision:review.projectRevision});
  });
  registerAssistantTaskRoutes(app,db,{skillRegistry,blobStore,onTaskSkillSettled});
  registerShotGroupRoutes(app,{shotBatches});

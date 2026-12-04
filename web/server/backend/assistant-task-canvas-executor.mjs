@@ -11,7 +11,7 @@ import {mayCompleteAssistantTask,currentAssistantTextDeliverable,freezeAssistant
  assertAssistantTextActions,assertAssistantTextClaimBudget,assertAssistantDeliverableBinding,
  assertAssistantStructuredSourceCurrent} from "./assistant-task-deliverables.mjs";
 import {freezeAssistantAgentCanvasBinding,assertAssistantAgentCanvasBinding} from "./assistant-agent-step-coordinator.mjs";
-import {freezeAssistantStoryReviewCanvasBinding,assertAssistantStoryReviewCanvasBinding} from "./assistant-story-event-review.mjs";
+import {bindAssistantStoryRevisionDraft,freezeAssistantStoryReviewCanvasBinding,assertAssistantStoryReviewCanvasBinding} from "./assistant-story-event-review.mjs";
 import {assertNoPendingAssistantRunSequence,verifyAssistantRunInputBinding,
  verifyAssistantCommittedRunInput} from "./assistant-task-run-sequences.mjs";
 const fail=(code,statusCode=409)=>Object.assign(Error(code),{code,statusCode});
@@ -84,7 +84,7 @@ function dependencies(db,taskId,step){
  */
 export function planAssistantCanvasStep(db,{projectId,taskId,requestId,
  expectedPlanVersion,expectedProjectRevision,actions,center,dependsOn=[],finalizeTask=false,
- runSequenceId,runIndex,agentRunId,runMediaGrantId,storyReview}){
+ runSequenceId,runIndex,agentRunId,runMediaGrantId,storyReview,storyRevisionDraft}){
  if(!id(requestId)||!Number.isSafeInteger(expectedPlanVersion)||expectedPlanVersion<1||
   !Number.isSafeInteger(expectedProjectRevision)||expectedProjectRevision<1||
   !Array.isArray(dependsOn)||dependsOn.some(value=>!id(value))||
@@ -104,7 +104,8 @@ export function planAssistantCanvasStep(db,{projectId,taskId,requestId,
   ...(runSequenceId!==undefined?{runSequenceId,runIndex}:{}),
   ...(agentRunId!==undefined?{agentRunId}:{}),
   ...(runMediaGrantId!==undefined?{runMediaGrantId}:{}),
-  ...(storyReview!==undefined?{storyReview}:{})};
+  ...(storyReview!==undefined?{storyReview}:{}),
+  ...(storyRevisionDraft?{storyRevisionDraft}:{})};
  const sig=signature("canvas_plan",payload);
  return writeTransaction(db,()=>{
   const existing=oldCommand(db,projectId,requestId,"canvas_plan",sig);
@@ -136,7 +137,12 @@ export function planAssistantCanvasStep(db,{projectId,taskId,requestId,
   const storyReviewBinding=storyReview!==undefined?freezeAssistantStoryReviewCanvasBinding(db,{
    projectId,taskId,storyReview,agentRunBinding,actions,
    expectedPlanVersion,expectedProjectRevision}):null;
+  const revisionDraftBinding=storyRevisionDraft?bindAssistantStoryRevisionDraft(db,{projectId,taskId,...storyRevisionDraft}):null;
+  if(revisionDraftBinding&&(agentRunId||runSequenceId||finalizeTask||
+   revisionDraftBinding.planVersion!==expectedPlanVersion||revisionDraftBinding.projectRevision!==expectedProjectRevision||
+   hash(revisionDraftBinding.actions)!==hash(actions)))throw fail("assistant_story_review_binding_changed");
   const stepId=randomUUID(),action={actions,center,
+   ...(revisionDraftBinding?{storyRevisionDraft}:{}),
    ...(storyReviewBinding?{storyReview}:{}),
    ...(deliverableSpec?{deliverableSpecDigest:hash(deliverableSpec)}:{}),
    ...(agentRunBinding?{agentRunId,agentOutputDigest:agentRunBinding.responseDigest,
@@ -165,6 +171,7 @@ export function planAssistantCanvasStep(db,{projectId,taskId,requestId,
   }));
   const preconditions={projectRevision:expectedProjectRevision,projectGraphDigest:hash(original),
    refs,requiresApproval:true,finalizeTask,
+   ...(revisionDraftBinding?{storyRevisionDraftDigest:revisionDraftBinding.digest}:{}),
    ...(scopeWitness?{scopeWitness}:{}),
    ...(scopedPatches?{scopedPatches}:{}),
    ...(deliverableSpec?{deliverableSpec,deliverableSpecDigest:hash(deliverableSpec)}:{}),

@@ -200,6 +200,29 @@ export function resolveAssistantStoryRevisionTargets(db,{projectId,taskId,turnMe
  return [...targets.values()];
 }
 
+export function bindAssistantStoryRevisionDraft(db,{projectId,taskId,draftRequestId,selectedShotIds}){
+ if(!goodId(draftRequestId)||!Array.isArray(selectedShotIds)||!selectedShotIds.length||
+  !selectedShotIds.every(goodId)||new Set(selectedShotIds).size!==selectedShotIds.length)
+  fail("assistant_story_review_invalid",422);
+ const row=db.prepare(`SELECT r.response_json FROM assistant_conversation_requests r
+  JOIN assistant_conversation_turns t ON t.seq=r.turn_seq
+  WHERE t.project_id=? AND t.session_id='drama-story-corrections' AND t.turn_id=?
+  AND r.request_id=? AND r.state='completed'`).get(projectId,draftRequestId,draftRequestId);
+ const draft=row?.response_json?JSON.parse(row.response_json):null;
+ if(draft?.taskId!==taskId||!Array.isArray(draft.candidates))fail("assistant_story_revision_source_missing");
+ const targets=resolveAssistantStoryRevisionTargets(db,{projectId,taskId,turnMessageId:draft.turnMessageId,
+  snapshotDigest:draft.snapshotDigest,eventIds:draft.eventIds});
+ const actions=selectedShotIds.map(shotId=>{
+  const candidate=draft.candidates.find(item=>item.shotId===shotId);
+  const target=targets.find(item=>item.shotId===shotId);
+  if(!candidate||!target)fail("assistant_story_review_invalid",422);
+  return {type:"create_text",ref:shotId,title:("修订候选 · "+target.title).slice(0,120),content:candidate.after};
+ });
+ const review=inspectAssistantStoryEventReview(db,{projectId,taskId,turnMessageId:draft.turnMessageId});
+ return {actions,projectRevision:review.projectRevision,planVersion:review.activePlanVersion,
+  digest:digest({draftRequestId,selectedShotIds,snapshotDigest:draft.snapshotDigest,actions})};
+}
+
 /** Read-only pre-apply source check for a previously frozen Agent Canvas Step.
  * It does NOT sign a grant, approve a Step, or bypass execution checks.
  * Unsupported/plain Canvas steps deliberately fail closed.
@@ -321,6 +344,12 @@ export function freezeAssistantStoryReviewCanvasBinding(db,{
 export function assertAssistantStoryReviewCanvasBinding(db,{
  projectId,taskId,action,preconditions,expectedPlanVersion
 }){
+ if(action?.storyRevisionDraft||preconditions?.storyRevisionDraftDigest){
+  const current=bindAssistantStoryRevisionDraft(db,{projectId,taskId,...action?.storyRevisionDraft});
+  if(current.digest!==preconditions.storyRevisionDraftDigest||
+   current.planVersion!==expectedPlanVersion||current.projectRevision!==preconditions.projectRevision||
+   stableJson(current.actions)!==stableJson(action.actions))fail("assistant_story_review_binding_changed");
+ }
  const bound=preconditions?.storyReviewBinding;
  if(!bound){
   if(action?.storyReview!==undefined)fail("assistant_story_review_binding_changed");

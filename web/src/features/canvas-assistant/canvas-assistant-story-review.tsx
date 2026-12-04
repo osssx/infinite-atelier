@@ -46,7 +46,9 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
 }){
  const config=useEffectiveConfig();
  const [selectedIssues,setSelectedIssues]=useState<string[]>([]);
- const [draft,setDraft]=useState<{snapshotDigest:string;candidates:{shotId:string;title:string;before:string;after:string}[]}|null>(null);
+ const [adoption,setAdoption]=useState<string[]>([]);
+ const [prepared,setPrepared]=useState(false);
+ const [draft,setDraft]=useState<{requestId:string;snapshotDigest:string;candidates:{shotId:string;title:string;before:string;after:string}[]}|null>(null);
  const submission=useRef<{key:string;requestId:string}|null>(null);
  const [expanded,setExpanded]=useState(false);
  const [review,setReview]=useState<StoryEventReview|null>(null);
@@ -58,7 +60,7 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
  const currentReview=review?.taskId===taskId&&review.turnMessageId===turnMessageId?review:null;
  useEffect(()=>{
   token.current++;setExpanded(false);setReview(null);setCheckedDigest(null);
-  setSelectedIssues([]);setDraft(null);submission.current=null;
+  setSelectedIssues([]);setAdoption([]);setPrepared(false);setDraft(null);submission.current=null;
   setBusy(false);setError("");
  },[scope]);
  useEffect(()=>()=>{token.current++;},[]);
@@ -172,9 +174,29 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
     requestId,turnMessageId,snapshotDigest:currentReview.snapshotDigest,eventIds:selectedIssues,
     channelId:channel.id,provider,baseUrl:channel.baseUrl,model:modelOptionName(config.textModel)
    });
-   if(serial===token.current&&value.snapshotDigest===currentReview.snapshotDigest)setDraft(value);
+   if(serial===token.current&&value.snapshotDigest===currentReview.snapshotDigest){
+    setDraft({...value,requestId});setAdoption([]);setPrepared(false);
+   }
   }catch(cause){
    if(serial===token.current)setError("无法生成修订草稿。请核对文本模型和最新审核版本。"+(cause instanceof Error?" "+cause.message:""));
+  }finally{if(serial===token.current)setBusy(false);}
+ };
+ const prepareRevisionAdoption=async()=>{
+  if(!draft||prepared||!adoption.length||disabled||readOnly||busy||
+   draft.snapshotDigest!==currentReview?.snapshotDigest)return;
+  const serial=++token.current;setBusy(true);setError("");
+  try{
+   const planned=await canvasApi<{stepId:string;status:string}>(
+    endpoint.replace(/review$/,"revision-draft/prepare-apply"),"POST",{
+     requestId:nanoid(),draftRequestId:draft.requestId,selectedShotIds:adoption,
+     center:getCanvasCenter?.()??{x:0,y:0}
+    });
+   if(serial!==token.current)return;
+   if(planned.status!=="waiting_approval"||!planned.stepId)throw Error("未收到待审批步骤");
+   setPrepared(true);
+   await onPrepared?.();
+  }catch(cause){
+   if(serial===token.current)setError("无法准备采用。请重新核对审核快照。"+(cause instanceof Error?" "+cause.message:""));
   }finally{if(serial===token.current)setBusy(false);}
  };
  const status=(e:StoryEventComparison)=>e.warnings.includes("prior_story_event_order_changed")?"顺序变化":
@@ -230,7 +252,17 @@ export function StoryEventReviewPanel({projectId,taskId,turnMessageId,disabled,r
       <summary>{candidate.title} · 对比草稿</summary>
       <p className="whitespace-pre-wrap">修订前：{candidate.before}</p>
       <p className="whitespace-pre-wrap">修订候选：{candidate.after}</p>
+      {!readOnly&&!prepared?<label className="flex items-center gap-2">
+       <input type="checkbox" checked={adoption.includes(candidate.shotId)} disabled={disabled||busy}
+        onChange={()=>setAdoption(ids=>ids.includes(candidate.shotId)?ids.filter(id=>id!==candidate.shotId):[...ids,candidate.shotId])}/>
+       采用此候选
+      </label>:null}
      </details>)}
+     {!readOnly&&!prepared?<button type="button" className="canvas-assistant-task-primary-action"
+      disabled={disabled||busy||!adoption.length} onClick={()=>void prepareRevisionAdoption()}>
+      准备采用所选候选（需要审批）
+     </button>:null}
+     {prepared?<p role="status">已准备待审批步骤。批准并执行后，所选候选将作为独立分镜文本节点写入画布。</p>:null}
     </section>:null}
     <p>审核记录：{currentReview.reviewStatus==="recorded_only"?"事件均已记录编辑决定":
      currentReview.reviewStatus==="no_source_candidates"?"没有事件候选":"仍有事件待审核"}。

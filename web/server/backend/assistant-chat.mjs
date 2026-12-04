@@ -165,7 +165,7 @@ export function assistantCurrentReferenceData({taskContext="",liveToolContext=""
  return {text:suffix||quoteContext?currentReferenceOpen+suffix+quoteContext+"\n</Current turn reference data>":"",
   quoteOffset:currentReferenceOpen.length+suffix.length};
 }
-async function readBoundedAnswer(response,provider,onDelta,onUsage){
+async function readBoundedAnswer(response,provider,onDelta,onUsage,onReasoningDelta){
  if(!response.ok){
   if([408,504,522,524].includes(response.status))throw fail("assistant_upstream_timeout",504);
   if(response.status===429)throw fail("assistant_upstream_rate_limited",502);
@@ -175,7 +175,7 @@ async function readBoundedAnswer(response,provider,onDelta,onUsage){
  if(!response.body)throw fail("assistant_response_invalid",502);
  const chunks=[];let size=0;
  const decoder=onDelta?new TextDecoder():null;
- let pending="";
+ let pending="",reasoningLength=0,reasoningTruncated=false;
  const emitBlock=block=>{
   if(!onDelta)return;
   const data=block.split("\n").filter(line=>line.startsWith("data:"))
@@ -184,6 +184,15 @@ async function readBoundedAnswer(response,provider,onDelta,onUsage){
   try{const value=JSON.parse(data);let delta="";
    if(value?.type==="response.output_text.delta"&&typeof value.delta==="string")delta=value.delta;
    const choice=value?.choices?.[0];if(!delta&&choice)delta=contentText(choice.delta?.content);
+   const thought=choice?.delta?.reasoning_content;
+   const reasoning=typeof thought==="string"?thought:choice?.delta?.reasoning;
+   if(onReasoningDelta&&typeof reasoning==="string"&&!reasoningTruncated&&reasoning.length){
+    const remaining=32000-reasoningLength;
+    const chunk=reasoning.slice(0,remaining);
+    reasoningLength+=chunk.length;
+    reasoningTruncated=reasoning.length>remaining;
+    onReasoningDelta(chunk,reasoningTruncated);
+   }
    if(delta)onDelta(delta);
   }catch{/* final bounded parser reports malformed SSE */}
  };
@@ -271,7 +280,7 @@ export function createAssistantChatService({vault,upstreamCall=fetch,
  const retries=Number.isInteger(maxRetries)?Math.max(0,Math.min(DEFAULT_RETRIES,maxRetries)):DEFAULT_RETRIES;
  const timeout=Number.isInteger(requestTimeoutMs)?Math.max(1,Math.min(DEFAULT_TIMEOUT_MS,requestTimeoutMs)):DEFAULT_TIMEOUT_MS;
  const backoff=Number.isInteger(retryDelayMs)?Math.max(0,Math.min(5000,retryDelayMs)):DEFAULT_RETRY_DELAY_MS;
- return async function ask({channelId,provider,baseUrl,model,messages,signal,canvasActions=false,semanticCanvasIntent=false,skillContext="",skillTools=[],discoverSkills=false,nodeReader=null,skillScriptProposalEnabled=true,visualImages=[],visualDetail="high",taskContext="",quoteContext="",conversationMemory="",liveToolContext="",selectedCanvasText="",stablePromptPrefix=false,plainCanvasChat=false,onPromptUsage=null,compatibleStreamUsage=false,callObserver=null,modelCallKind="initial",semanticProposal=false,providerPayloadGuard=null,agentReadSession=null,durableRequest=false,stream=false,onDelta=null}){  if(!validId(channelId)||!validModel(model)||
+ return async function ask({channelId,provider,baseUrl,model,messages,signal,canvasActions=false,semanticCanvasIntent=false,skillContext="",skillTools=[],discoverSkills=false,nodeReader=null,skillScriptProposalEnabled=true,visualImages=[],visualDetail="high",taskContext="",quoteContext="",conversationMemory="",liveToolContext="",selectedCanvasText="",stablePromptPrefix=false,plainCanvasChat=false,onPromptUsage=null,compatibleStreamUsage=false,callObserver=null,modelCallKind="initial",semanticProposal=false,providerPayloadGuard=null,agentReadSession=null,durableRequest=false,stream=false,onDelta=null,onReasoningDelta=null,onStep=null}){  if(!validId(channelId)||!validModel(model)||
    !["openai","openai_compatible","google_gemini"].includes(provider))
    throw fail("assistant_model_invalid");
   checkMessages(messages);
@@ -376,20 +385,23 @@ export function createAssistantChatService({vault,upstreamCall=fetch,
       try{onPromptUsage?.({channelId,provider,model,kind,...usage,firstTokenMs,elapsedMs:performance.now()-started});}
       catch{/* Telemetry cannot change a paid request's outcome. */}
      };
+     const finishStep=onStep?.("model");
      try{
       const response=await network(url,{method:"POST",headers,body:requestBody,redirect:"manual",signal:requestSignal});
       responseArrived=true;responseStatus=response.status;
       if(signal?.aborted)throw fail("assistant_cancelled",499);
       const streaming=stream&&!toolPayload&&kind!=="format_repair";
       const answer=toolPayload?await readBoundedToolPayload(response):await readBoundedAnswer(response,provider,
-       streaming?delta=>{firstTokenMs??=performance.now()-started;onDelta?.(delta);}:null,value=>{usage=value;});
+       streaming?delta=>{firstTokenMs??=performance.now()-started;onDelta?.(delta);}:null,value=>{usage=value;},provider==="openai_compatible"&&streaming?onReasoningDelta:null);
       if(toolPayload)usage=assistantPromptUsage(answer,provider);
       if(signal?.aborted)throw fail("assistant_cancelled",499);
       if(deadline.aborted)throw fail("assistant_upstream_timeout",504);
       callObserver?.success(callId,answer);
       recordUsage();
+      finishStep?.();
       return {answer,retryCount:attempt};
      }catch(error){
+      finishStep?.("interrupted");
       recordUsage();
       const code=error?.code;
       if(callObserver){
@@ -440,12 +452,12 @@ export function createAssistantChatService({vault,upstreamCall=fetch,
    if(agentReadSession){
     // No protocol fallback after any paid model call or externally visible tool read.
     first=await runAssistantAgentReadRounds({initialBody:body,infer,
-     readAnswer:extractAnswer,session:agentReadSession,signal,initialKind:modelCallKind});
+     readAnswer:extractAnswer,session:agentReadSession,signal,onStep,initialKind:modelCallKind});
    }else if(skillTools.length||nodeReader){
     try{
      first=await runAssistantSkillRounds({
       provider,initialBody:body,infer,readAnswer:extractAnswer,authorizedEntries:skillTools,signal,
-      scriptProposalEnabled:skillScriptProposalEnabled,initialKind:modelCallKind,discover:discoverSkills,nodeReader
+      scriptProposalEnabled:skillScriptProposalEnabled,initialKind:modelCallKind,discover:discoverSkills,nodeReader,onStep
      });
     }catch(error){
      // Some gateways reject function declarations outright. Only their first
@@ -470,7 +482,7 @@ export function createAssistantChatService({vault,upstreamCall=fetch,
     if(toolFallback)throw fail("assistant_skill_tools_unsupported",502);
     const retried=await runAssistantSkillRounds({
      provider,initialBody:requireSkillExecutionMessage(provider,body),infer,
-     readAnswer:extractAnswer,authorizedEntries:appliedEntries,signal,nodeReader,discover:discoverSkills,
+     readAnswer:extractAnswer,authorizedEntries:appliedEntries,signal,nodeReader,onStep,discover:discoverSkills,
      scriptProposalEnabled:true,requireScriptProposal:true,initialKind:"skill_execution_repair"
     });
     first={...retried,retryCount:first.retryCount+retried.retryCount};

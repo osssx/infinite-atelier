@@ -28,7 +28,7 @@ function callsFrom(response){
   return {id:item.id,name:item.function.name,args};
  })};
 }
-export async function runAssistantAgentReadRounds({initialBody,infer,readAnswer,session,signal,initialKind="initial"}){
+export async function runAssistantAgentReadRounds({initialBody,infer,readAnswer,session,signal,onStep,initialKind="initial"}){
  const payload=JSON.parse(initialBody);
  if(!Array.isArray(payload.messages)||!Array.isArray(session?.definitions)||!session.definitions.length)
   throw fail("assistant_agent_tool_invalid");
@@ -58,7 +58,12 @@ export async function runAssistantAgentReadRounds({initialBody,infer,readAnswer,
    if(seen.has(call.id))throw fail("assistant_agent_tool_replayed",409);
    seen.add(call.id);
    const invoke=()=>session.invoke(call.name,call.args,{callId:call.id,round:rounds});
-   const output=call.name==="canvas_read_nodes"?recoverCanvasReadArguments(invoke):invoke();
+   const finish=onStep?.(call.name);
+   let output;
+   try{
+    output=call.name==="canvas_read_nodes"?recoverCanvasReadArguments(invoke):invoke();
+    finish?.(JSON.parse(output).ok===false?"failed":"completed");
+   }catch(error){finish?.("failed");throw error;}
    outputs.push({id:call.id,output});
   }
   payload.messages.push({role:"assistant",content:typeof reply.content==="string"?reply.content:null,

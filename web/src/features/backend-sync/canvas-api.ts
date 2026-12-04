@@ -58,14 +58,15 @@ export async function canvasApi<T>(path:string,method="GET",payload?:unknown,sig
  }
  throw new CanvasApiError("backend_unauthorized",401);
 }
-type AssistantStreamEvent<T>={seq:number;type:string;text?:string;result?:T;code?:string};
-export async function canvasApiStream<T>(path:string,payload:{turnId:string},signal:AbortSignal,onDelta?:(text:string)=>void):Promise<T>{
+type AssistantStreamEvent<T>={seq:number;type:string;text?:string;result?:T;code?:string;truncated?:boolean};
+export async function canvasApiStream<T>(path:string,payload:{turnId:string},signal:AbortSignal,onDelta?:(text:string)=>void,onReasoningDelta?:(text:string,truncated:boolean)=>void):Promise<T>{
  let token=await canvasSession();
  let cursor=0;
  const consume=(event:AssistantStreamEvent<T>)=>{
   if(event.seq<=cursor)return;
   if(event.seq!==cursor+1)throw new CanvasApiError("assistant_stream_incomplete",502);
   cursor=event.seq;
+  if(event.type==="reasoning_delta")onReasoningDelta?.(event.text??"",event.truncated===true);
   if(event.type==="delta")onDelta?.(event.text??"");
   if(event.type==="error"||event.type==="cancelled")throw new CanvasApiError(event.code??"assistant_failed",502);
   return event.type==="done"?event.result:undefined;

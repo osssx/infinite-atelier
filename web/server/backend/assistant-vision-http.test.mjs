@@ -21,7 +21,11 @@ test("assistant HTTP resolves current project image and sends actual pixels thro
  const upstream=[];
  const send=async(url,opts)=>{
   const body=JSON.parse(opts.body);upstream.push({url,body});
-  const result=JSON.stringify({answer:"图片中有一座灯塔。",actions:[]});
+  if(body.stream)return new Response(
+   'data: {"choices":[{"delta":{"reasoning_content":"观察引用图片"}}]}\n\n'+
+   'data: {"choices":[{"delta":{"content":"A lighthouse at dusk"},"finish_reason":"stop"}]}\n\n'+
+   'data: [DONE]\n\n',{headers:{"content-type":"text/event-stream"}});
+  const result=upstream.length===4?"A lighthouse at dusk":JSON.stringify({answer:"图片中有一座灯塔。",actions:[]});
   return new Response(JSON.stringify(url.includes("generateContent")?
    {candidates:[{content:{role:"model",parts:[{text:result}]},finishReason:"STOP"}]}:
    {choices:[{message:{role:"assistant",content:result},finish_reason:"stop"}]}),{status:200});
@@ -67,4 +71,23 @@ test("assistant HTTP resolves current project image and sends actual pixels thro
    visualContext:{images:[{nodeId:"img-1",imageId:"forged"}]}}});
  assert.equal(missing.statusCode,422);
  assert.equal(upstream.length,2);
+ const prompt="请仔细观察引用图片的真实视觉内容，反推适合图像生成模型的提示词。请分别给出：画面主体与动作、场景与构图、镜头、光影色彩、材质与风格；完整英文正向提示词、中文版、可选负面提示词，以及无法从图像确定的信息。不要把猜测当成原始 Prompt、Seed 或 LoRA。 【参考图片：原始图片】";
+ const streamed=await app.inject({method:"POST",url:"/api/v1/projects/p1/assistant/chat",
+  headers:{accept:"text/event-stream"},payload:{...question,provider:"openai_compatible",channelId:"compat",
+   baseUrl:"http://localhost:8188/v1",canvasActions:false,chatSessionId:"visual-chat",turnId:"reverse",
+   conversationRequestId:"reverse-model",conversationContext:{includeContext:true,scope:"selection",includedIds:["img-1"]},
+   messages:[{role:"user",content:prompt}]}});
+ assert.equal(streamed.statusCode,200,streamed.body);
+ assert.match(streamed.body,/event: reasoning_delta/);
+ assert.match(streamed.body,/A lighthouse at dusk/);
+ assert.doesNotMatch(streamed.body,/"actions":/);
+ assert.equal(upstream.at(-1).body.messages.at(-1).content[1].type,"image_url");
+ const legacy=await app.inject({method:"POST",url:"/api/v1/projects/p1/assistant/chat",
+  payload:{...question,provider:"openai_compatible",channelId:"compat",baseUrl:"http://localhost:8188/v1",
+   semanticCanvasIntent:true,messages:[{role:"user",content:prompt}]}});
+ assert.equal(legacy.statusCode,200,legacy.body);
+ assert.equal(legacy.json().answer,"A lighthouse at dusk");
+ assert.equal(legacy.json().actions?.length??0,0);
+ assert.equal(upstream.length,4);
+
 });

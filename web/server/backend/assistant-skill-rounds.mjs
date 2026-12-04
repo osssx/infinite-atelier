@@ -12,7 +12,7 @@ const utf8=value=>Buffer.byteLength(value,"utf8");
  * canvas writes. All model tool calls are validated against the one request's
  * server-authorized, version-pinned catalog before execution.
  */
-export async function runAssistantSkillRounds({provider,initialBody,infer,readAnswer,authorizedEntries,signal,scriptProposalEnabled=true,requireScriptProposal=false,initialKind="initial",discover=false,nodeReader=null}){
+export async function runAssistantSkillRounds({provider,initialBody,infer,readAnswer,authorizedEntries,signal,scriptProposalEnabled=true,requireScriptProposal=false,initialKind="initial",discover=false,nodeReader=null,onStep=null}){
  const toolSession=createAssistantSkillToolSession(authorizedEntries,{scriptProposalEnabled,discover});
  const toolDefinitions=authorizedEntries.length?[...assistantSkillToolsFor(authorizedEntries,scriptProposalEnabled)]:[];
  if(nodeReader)toolDefinitions.push(nodeReader.definition);
@@ -104,8 +104,13 @@ export async function runAssistantSkillRounds({provider,initialBody,infer,readAn
   for(const call of calls){
    if(seen.has(call.id))throw fail("assistant_skill_tool_response_invalid");
    seen.add(call.id);
-   const output=call.name==="canvas_read_nodes"&&nodeReader?
-    recoverCanvasReadArguments(()=>nodeReader.invoke(call.args,call.id)):toolSession.invoke(call.name,call.args);
+   const finish=onStep?.(call.name);
+   let output;
+   try{
+    output=call.name==="canvas_read_nodes"&&nodeReader?
+     recoverCanvasReadArguments(()=>nodeReader.invoke(call.args,call.id)):toolSession.invoke(call.name,call.args);
+    finish?.(JSON.parse(output).ok===false?"failed":"completed");
+   }catch(error){finish?.("failed");throw error;}
    transcriptBytes+=utf8(output);
    if(transcriptBytes>MAX_TOOL_TRANSCRIPT)
     throw fail("assistant_skill_tool_output_too_large");

@@ -435,3 +435,23 @@ test("assistant route verifies project and authorization without mutating canvas
  assert.equal(project.json().document.nodes.length,1);
  assert.equal((await call(path,{...input,messages:[{role:"tool",content:"bad"}]})).statusCode,400);
 });
+
+test("compatible SSE streams reasoning independently and caps it without truncating the answer",async()=>{
+ const frames=[
+  {reasoning_content:"a".repeat(31999),reasoning:"ignored"},
+  {reasoning:"bc",content:"收到"},
+  {reasoning:"ignored after cap",content:"。"}
+ ];
+ const source=frames.map(delta=>"data: "+JSON.stringify({choices:[{delta}]})+"\n\n").join("")+"data: [DONE]\n\n";
+ const ask=createAssistantChatService({vault,compatibleUpstreamCall:async()=>new Response(source,{
+  headers:{"content-type":"text/event-stream"}
+ })});
+ const reasoning=[],body=[];
+ const result=await ask({channelId:"c1",provider:"openai_compatible",baseUrl:"http://localhost:8080/v1",
+  model:"demo",messages,stream:true,canvasActions:false,
+  onDelta:text=>body.push(text),onReasoningDelta:(text,truncated)=>reasoning.push({text,truncated})});
+ assert.deepEqual(reasoning,[{text:"a".repeat(31999),truncated:false},{text:"b",truncated:true}]);
+ assert.deepEqual(body,["收到","。"]);
+ assert.equal(result.answer,"收到。");
+ assert.ok(!Object.hasOwn(result,"reasoning"));
+});

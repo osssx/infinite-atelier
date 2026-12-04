@@ -985,3 +985,25 @@ details > .canvas-assistant-quote-body { border-top: 1px solid var(--assistant-b
   .canvas-assistant-message-list { gap: 11px; }
   .canvas-assistant-composer .canvas-assistant-draft-input { min-height: 44px; }
 }
+
+.canvas-assistant-reasoning,
+.canvas-assistant-progress {
+    margin-block: 4px;
+    font-size: 0.8rem;
+    color: var(--muted-foreground);
+}
+.canvas-assistant-reasoning button,
+.canvas-assistant-progress summary {
+    cursor: pointer;
+}
+.canvas-assistant-reasoning-text {
+    max-height: 13rem;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 8px;
+}
+.canvas-assistant-progress ol {
+    padding-inline-start: 1.5em;
+    list-style: decimal;
+}

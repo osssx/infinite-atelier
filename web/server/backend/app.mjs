@@ -47,7 +47,7 @@ import {patchDramaEntryDraft} from "./drama-entry-cas.mjs";
 import {patchDramaScopedBatch} from "./drama-scoped-batch-cas.mjs";
 import {createAssistantChatStreamLedger} from "./assistant-chat-stream-ledger.mjs";
 import {assistantCurrentReferenceData,MAX_ASSISTANT_MESSAGE_BYTES} from "./assistant-chat.mjs";
-import {assertConversationTaskTurn,beginConversationRequest,buildConversationMessages,completeConversationRequest,
+import {createConversationProgress,assertConversationTaskTurn,beginConversationRequest,buildConversationMessages,completeConversationRequest,
  completeConversationRequestInTransaction,failConversationRequest,findConversationRequest,listConversationTurns,ordinaryConversationPolicy,removeConversation,
  resolveConversationToolReferences,sanitizeConversationReply,startConversationSubmission} from "./assistant-conversation.mjs";
 const nonempty={type:"string",minLength:1,maxLength:256};
@@ -1077,7 +1077,7 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
         ref.requestId!==req.body.conversationRequestId)))
       return reply.code(400).send({code:"assistant_turn_required"});
      const streamMode=req.headers.accept?.toLowerCase().includes("text/event-stream")&&
-      req.body.provider!=="google_gemini"&&!ref&&!req.body.skills&&!req.body.visualContext&&req.body.agentReadTools!==true&&req.body.canvasActions===false;
+      req.body.provider!=="google_gemini"&&!ref&&!req.body.skills&&(!req.body.visualContext||managed)&&req.body.agentReadTools!==true&&req.body.canvasActions===false;
      const streamTurnId=streamMode?req.body.turnId:null;
      if(streamMode&&!streamTurnId)return reply.code(400).send({code:"assistant_turn_required"});
      if(streamMode&&managed){
@@ -1131,7 +1131,7 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
       const proposalMode=ref?.callKind==="semantic_proposal";
       const readMode=req.body.agentReadTools===true;
      let commandStarted=false,conversation=null,conversationPolicy=null,restrictConversation=false,conversationMemory="",usedRevisionHints=false;
-     let promptTurnUsage=null;
+     let promptTurnUsage=null,onStep=null,finishContext=null;
      try{
        if(readMode&&(!ref||proposalMode||ref.callKind&&ref.callKind!=="initial"||
         req.body.skills||req.body.visualContext||req.body.provider==="google_gemini"))
@@ -1180,6 +1180,8 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
          reply.header("Cache-Control","no-store");return reservation.response;
         }
         conversation=reservation;
+        onStep=createConversationProgress(db,conversation);
+        finishContext=onStep("context");
         if(streamMode){
          assistantStreamControllers.set(controllerKey,controller);
          startStream();
@@ -1388,9 +1390,10 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
        const visual=await resolveAssistantVisualContext({
         document:project.document,visualContext:req.body.visualContext,blobStore,signal:controller.signal
        });
+       finishContext?.();
        const {skills:_selection,visualContext:_visual,task:_task,...chatInput}=req.body;
        const result=await assistantChat({...chatInput,messages,conversationMemory,skillContext:skill.context,selectedCanvasText,
-        stablePromptPrefix,plainCanvasChat,liveToolContext:stablePromptPrefix?liveToolContext:"",
+        stablePromptPrefix,plainCanvasChat,onStep,liveToolContext:stablePromptPrefix?liveToolContext:"",
         compatibleStreamUsage:req.body.provider==="openai_compatible"&&
          process.env.ATELIER_ASSISTANT_CACHE_STREAM_USAGE_CHANNELS?.split(",").some(id=>id.trim()===req.body.channelId),
         onPromptUsage:onAssistantPromptUsage||promptTurnUsage?sample=>{
@@ -1405,7 +1408,8 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
         }:null,
         skillTools:skill.toolEntries??[],discoverSkills:skill.discover===true,nodeReader,visualImages:visual.images,
         visualDetail:req.body.visualContext?.detail??"high",signal:controller.signal,
-        ...(streamMode?{stream:true,onDelta:delta=>streamEvent("delta",{text:delta})}:{}),
+        ...(streamMode?{stream:true,onDelta:delta=>streamEvent("delta",{text:delta}),
+         ...(managed?{onReasoningDelta:(text,truncated)=>streamEvent("reasoning_delta",{text,truncated})}:{})}:{}),
         ...((ref||conversation)?{providerPayloadGuard:(requestBody,{quote}={})=>{
          if(conversation&&Buffer.byteLength(requestBody)>34*1024*1024)
           throw Object.assign(Error("assistant_context_budget_insufficient"),{code:"assistant_context_budget_insufficient",statusCode:413});
@@ -1469,6 +1473,7 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
          ...(usedHistoryQuote?{usedHistoryQuote}:{}),
          ...(readMode?{agentRunId:agentReadRunId(req.params.id,ref.taskId,ref.requestId)}:{}),
          ...(proposed?{proposals:proposed.candidates}:{})};
+       if(result.skillScriptProposal||result.actions?.length)onStep?.("proposal")();
        if(ref)completeAssistantModelCommand(db,{projectId:req.params.id,taskId:ref.taskId,
         requestId:ref.requestId,response:completed,semanticProposalBatch:proposed,
         onCompleted:conversation?()=>completeConversationRequestInTransaction(db,conversation,completed,(agentReadSession??nodeReader)?.references):null});

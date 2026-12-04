@@ -1,5 +1,5 @@
 import type {FrozenCanvasEditContext} from "./canvas-edit-authorization";
-import {useCallback,useEffect,useMemo,useRef,useState,type CSSProperties,type Dispatch,type SetStateAction} from "react";
+import {Fragment,useCallback,useEffect,useMemo,useRef,useState,type CSSProperties,type Dispatch,type SetStateAction} from "react";
 import {Modal} from "antd";
 import {AlertCircle,ArrowLeft,ArrowUp,ArrowUpRight,Bot,Check,ChevronDown,ChevronUp,Clock3,Copy,FileText,Image as ImageIcon,Layers3,Link2,LoaderCircle,MessageSquarePlus,ListTodo,Music2,Plus,RefreshCw,Search,Sparkles,Square,Trash2,UserRound,Video,X} from "lucide-react";
 import {Streamdown,type Components} from "streamdown";
@@ -18,7 +18,7 @@ import {parseAssistantCharacterCast} from "./canvas-assistant-character-cast";
 import {detectAssistantStructuredTextDelivery} from "./canvas-assistant-structured-deliverable-intent";
 import {wantsAssistantTaskReadTools} from "./canvas-assistant-read-tool-intent";
 import {detectAssistantCreativeMaterialIntent,selectAssistantCreativeMaterialsForRequest,summarizeAssistantCreativeMaterials,type AssistantCreativeMaterial} from "./canvas-assistant-creative-materials";
-import {isCanvasAssistantTextOnlyRequest,isCanvasAssistantSkillOptOutRequest,isCanvasAssistantCanvasActionRequest} from "./canvas-assistant-output-intent";
+import {isImagePromptAnalysis,isCanvasAssistantTextOnlyRequest,isCanvasAssistantSkillOptOutRequest,isCanvasAssistantCanvasActionRequest} from "./canvas-assistant-output-intent";
 import {useCanvasAssistantTasks} from "./canvas-assistant-task-state";
 import {planAndExecuteAssistantCanvasActions,planAndRunAssistantSkillProposal,type AssistantTaskGraphPreview} from "./canvas-assistant-task-execution";
 import type {AssistantTaskJobContext,AssistantTaskFrozenJob} from "./canvas-assistant-task-jobs";
@@ -97,7 +97,38 @@ const append=(list:CanvasAssistantSession[],id:string,message:CanvasAssistantMes
 type HistoryQuoteChoice=HistoryQuoteCandidate|{messageId:string;text:string;label:string;start:number};
 
 const historyMessageAnchor=(chatId:string,messageId:string)=>"canvas-assistant-message-"+chatId+"-"+messageId;
-type DurableTurn={turnId:string;userText:string;answer?:string;status:string;errorCode?:string;
+type AssistantProgressStep={label:string;status:string};
+type AssistantReasoning={text:string;truncated:boolean;hasBody:boolean};
+const executionLabels:Record<string,string>={
+ context:"准备上下文",model:"请求模型",canvas_get_map:"查看画布概览",canvas_search_nodes:"搜索画布节点",
+ canvas_read_nodes:"读取画布节点",canvas_get_generation_settings:"读取生成设置",canvas_get_connections:"读取节点连接",
+ task_read_history:"读取任务历史",creative_search:"搜索创作资料",search_skills:"搜索 Skill",
+ activate_skill:"启用 Skill",read_skill_resource:"读取 Skill 资料",proposal:"生成提案"
+};
+const executionStatuses:Record<string,string>={
+ running:"进行中",completed:"已完成",failed:"失败",cancelled:"已停止",interrupted:"请求中断",needs_reconcile:"结果待对账"
+};
+function AssistantExecutionProgress({steps}:{steps?:AssistantProgressStep[]}){
+ const latest=steps?.at(-1);
+ if(!latest)return null;
+ return <details className="canvas-assistant-progress">
+  <summary>执行过程 · {executionLabels[latest.label]} · {executionStatuses[latest.status]}</summary>
+  <ol>{steps?.map((step,index)=><li key={index}>{executionLabels[step.label]} · {executionStatuses[step.status]}</li>)}</ol>
+ </details>;
+}
+function AssistantReasoningPanel({reasoning}:{reasoning:AssistantReasoning}){
+ const [override,setOverride]=useState<boolean|null>(null);
+ const expanded=override??!reasoning.hasBody;
+ return <div className="canvas-assistant-reasoning">
+  <button type="button" aria-expanded={expanded} onClick={()=>setOverride(!expanded)}>
+   {expanded?"▾":"▸"} 思考过程
+  </button>
+  {expanded?<div className="canvas-assistant-reasoning-text">{reasoning.text}
+   {reasoning.truncated?<div>思考过程已截断</div>:null}
+  </div>:null}
+ </div>;
+}
+type DurableTurn={progress?:AssistantProgressStep[];turnId:string;userText:string;answer?:string;status:string;errorCode?:string;
  failureDetail?:{kind:string;diagnostic:{category:string;phase:string;httpStatus:number|null}}};
 const assistantFailureStages:Record<string,string>={
  initial:"首次模型请求",skill_tool_round:"工具回合",skill_fallback:"无工具回退",
@@ -399,6 +430,8 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
  const [includeContext,setIncludeContext]=useState(true);
  const [includedIds,setIncludedIds]=useState<string[]>([]);
  const [sending,setSending]=useState(false);
+ const [reasoningByReply,setReasoningByReply]=useState<Record<string,AssistantReasoning>>({});
+ useEffect(()=>{setReasoningByReply({});},[open,projectId,activeChatId]);
  const [restoringSkillRun,setRestoringSkillRun]=useState<string|null>(null);
  const [previewOpen,setPreviewOpen]=useState(false);
  const [previewRevision,setPreviewRevision]=useState(0);
@@ -466,8 +499,11 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
  const loadedHistory=durableHistory?.chatId===activeChatId?durableHistory.page:null;
  const renderedMessages=loadedHistory?.turns.length?
   mergeDurableTranscript(session?.messages??[],loadedHistory.turns):session?.messages??[];
+ const progressByReply=new Map(loadedHistory?.turns.flatMap(turn=>
+  turn.progress?.length?[[turn.turnId+"-reply",turn.progress] as const]:[]));
+ const replyIds=new Set(renderedMessages.map(message=>message.id));
  useEffect(()=>{
-  if(!open||!activeChatId||sending)return;
+  if(!open||!activeChatId)return;
   const controller=new AbortController();
   let timer:ReturnType<typeof setTimeout>|undefined;
   const refresh=async()=>{
@@ -481,9 +517,12 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
      return {chatId:activeChatId,page:{turns:[...byId.values()],nextBefore:
       current.page.turns[0]?.turnId!==page.turns[0]?.turnId?current.page.nextBefore:page.nextBefore}};
     });
-    if(page.turns.some(turn=>turn.status==="pending"||turn.status==="submitting"))
+    if(sending||page.turns.some(turn=>turn.status==="pending"||turn.status==="submitting"))
      timer=setTimeout(()=>void refresh(),800);
-   }catch(error){if(!controller.signal.aborted)setConversationError(canvasAssistantErrorText(error));}
+   }catch(error){if(!controller.signal.aborted){
+    if(sending)timer=setTimeout(()=>void refresh(),800);
+    else setConversationError(canvasAssistantErrorText(error));
+   }}
   };
   void refresh();
   return ()=>{controller.abort();clearTimeout(timer);};
@@ -746,7 +785,7 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
      if(explicitSkills)throw Error("无法验证指定的 Skill，请检查 Skill 服务后重试。");
      setSkillError("Skill 列表暂不可用，本轮按普通对话执行。");
     }
-    if(registry&&!skipSkills){
+    if(registry&&!skipSkills&&(explicitSkills||!isImagePromptAnalysis(text))){
      const eligible=registry.skills.filter(item=>isEnabledSkillInProject(item,projectId));
      const selected=explicitSkills?parsedDraft.skillIds.map(skillId=>{
       const item=eligible.find(entry=>entry.id===skillId);
@@ -892,10 +931,10 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
       ...(agentReadTools?{agentReadTools:true}:{}),
       ...(linkedTaskId?{task:{taskId:linkedTaskId,turnMessageId:user.id,requestId:user.id+"-model-initial",...(historyQuote?{historyQuote}:{})}}:{}),
      ...(!wantsCreativeSources&&visual.images.length?{visualContext:{detail:"high",images:visual.images}}:{})};
-    let response:AssistantReply;let streamedId:string|undefined;
+    let response:AssistantReply;let streamedId:string|undefined;let streamedBody=false;
     try{
-      const streamOrdinary=!linkedTaskId&&!selectedSkills&&!visual.images.length&&!agentReadTools&&textOnly&&
-       !(includeContext&&effectiveScope==="selection"&&contextIds.length)&&
+      const streamOrdinary=!linkedTaskId&&!selectedSkills&&!agentReadTools&&textOnly&&
+       (visual.images.length>0||!(includeContext&&effectiveScope==="selection"&&contextIds.length))&&
        (provider==="openai"||provider==="openai_compatible");
       const requestBody={...request,...(selectedSkills?{skills:selectedSkills}:{})};
       if(streamOrdinary){
@@ -904,13 +943,30 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
       }
       response=streamOrdinary?await canvasApiStream<AssistantReply>(endpoint,{...requestBody,turnId:user.id},controller.signal,(delta)=>{
        const replyId=streamedId??=user.id+"-reply";
+       streamedBody=true;
+       setReasoningByReply(prev=>prev[replyId]?{...prev,[replyId]:{...prev[replyId],hasBody:true}}:prev);
        setSessions(prev=>{
         const current=prev.find(item=>item.id===id);if(!current)return prev;
         const existing=current.messages.find(item=>item.id===replyId);
         const message:CanvasAssistantMessage={id:replyId,role:"assistant",text:(existing?.text??"")+delta,meta:"正在生成"};
         return existing?prev.map(item=>item.id===id?{...item,messages:item.messages.map(m=>m.id===replyId?message:m)}:item):append(prev,id,message);
        });
+      },(text,truncated)=>{
+       if(controller.signal.aborted)return;
+       const replyId=user.id+"-reply";
+       const hasBody=streamedBody;
+       setReasoningByReply(prev=>{
+        const current=prev[replyId]??{text:"",truncated:false,hasBody};
+        return {...prev,[replyId]:{...current,text:current.text+text,truncated:current.truncated||truncated}};
+       });
+       if(!streamedId){
+        streamedId=replyId;
+        setSessions(prev=>append(prev,id,{id:replyId,role:"assistant",text:"",meta:"正在生成"}));
+       }
       }):await canvasApi<AssistantReply>(endpoint,"POST",requestBody,controller.signal);
+      const reasoningReplyId=streamedId;
+      if(reasoningReplyId)setReasoningByReply(prev=>prev[reasoningReplyId]?
+       {...prev,[reasoningReplyId]:{...prev[reasoningReplyId],hasBody:true}}:prev);
     }catch(error){
      // The server validates Skills before running inference: if automatic
      // matching is stale or too large, retry the same question without Skill.
@@ -1385,12 +1441,19 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
     ):(
      <div className="canvas-assistant-message-list">
       {renderedMessages.map(item=>item.role==="error"?(
-       <div key={item.id} className="canvas-assistant-error" role="status"><AlertCircle size={15} className="mt-[2px] shrink-0"/><span>{item.text}</span></div>
+       <div key={item.id}>
+        <AssistantExecutionProgress steps={progressByReply.get(item.id)}/>
+        <div className="canvas-assistant-error" role="status"><AlertCircle size={15} className="mt-[2px] shrink-0"/><span>{item.text}</span></div>
+       </div>
       ):(
-       <article key={item.id} id={historyMessageAnchor(session.id,item.id)} className={"canvas-assistant-message "+(item.role==="user"?"is-user":"is-assistant")}>
+       <Fragment key={item.id}>
+       <article id={historyMessageAnchor(session.id,item.id)} className={"canvas-assistant-message "+(item.role==="user"?"is-user":"is-assistant")}>
         <span className="canvas-assistant-avatar" aria-hidden="true">{item.role==="user"?<UserRound size={14}/>:<Sparkles size={14}/>}</span>
         <div className="canvas-assistant-message-body">
          <div className="canvas-assistant-speaker">{item.role==="user"?"你":"AI 助手"}</div>
+         {item.role==="assistant"&&reasoningByReply[item.id]?.text?
+          <AssistantReasoningPanel reasoning={reasoningByReply[item.id]}/>:null}
+         <AssistantExecutionProgress steps={progressByReply.get(item.id)}/>
          <div className="canvas-assistant-bubble">
           {item.role==="assistant"?(
            <div className="canvas-assistant-markdown">
@@ -1450,6 +1513,15 @@ export function CanvasAssistantPanel({projectId,projectTitle,open,onClose,sessio
          ):null}
         </div>
        </article>
+       {item.role==="user"&&!replyIds.has(item.id+"-reply")&&progressByReply.has(item.id+"-reply")?
+        <div className="canvas-assistant-message is-assistant">
+         <span className="canvas-assistant-avatar" aria-hidden="true"><Sparkles size={14}/></span>
+         <div className="canvas-assistant-message-body">
+          <div className="canvas-assistant-speaker">AI 助手</div>
+          <AssistantExecutionProgress steps={progressByReply.get(item.id+"-reply")}/>
+         </div>
+        </div>:null}
+       </Fragment>
       ))}
      </div>
     )}

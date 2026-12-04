@@ -15,7 +15,7 @@ export function latestCanvasUserRequest(content){
 export function isAssistantTextOnlyRequest(content){
  const request=latestCanvasUserRequest(content);
  if(!request)return false;
- return /(?:只|仅)(?:输出|回复|回答|返回|提供|给出|给我|展示|用|以)(?:[^\n。！？;；]{0,16})(?:文字|文本|方案|建议|分析|大纲)/.test(request)||
+ return isImagePromptAnalysis(request)||/(?:只|仅)(?:输出|回复|回答|返回|提供|给出|给我|展示|用|以)(?:[^\n。！？;；]{0,16})(?:文字|文本|方案|建议|分析|大纲)/.test(request)||
   /(?:不要|别|请勿|禁止|无需|不需要|不允许)(?:再|去|对|在|直接|进行|任何|自动|实际|擅自|修改|更改|操作|编辑){0,5}(?:修改|更改|操作|编辑|写入|执行)(?:任何|当前|现有|原有|整个|此|该)?画布(?:[\s，。、；;！!]|$)/.test(request)||
   /(?:不要|别|请勿|禁止|无需|不需要|不允许)(?:在|对)?画布(?:上|中)?(?:进行)?(?:修改|编辑|操作|更新|创建|添加|执行)(?:[^\n，。;；!?]{0,12})?(?:[\s，。、；;！!]|$)/.test(request);
 }
@@ -49,4 +49,8 @@ export function exactWholeCanvasGraphLayout(content){
  const horizontal=/(?:从左到右|自左向右|由左至右|横向)/.test(request);
  if(vertical&&horizontal)return null;
  return {type:"layout_graph",nodeIds:[],direction:vertical?"vertical":"horizontal",gap:48,layerGap:140};
+}
+
+export function isImagePromptAnalysis(request){
+ return /^请仔细观察引用图片的真实视觉内容，反推适合图像生成模型的提示词。请分别给出：画面主体与动作、场景与构图、镜头、光影色彩、材质与风格；完整英文正向提示词、中文版、可选负面提示词，以及无法从图像确定的信息。不要把猜测当成原始 Prompt、Seed 或 LoRA。(?:\s*【参考图片：[^】]+】)*$/.test(request.trim());
 }

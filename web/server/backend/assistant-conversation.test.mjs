@@ -674,7 +674,8 @@ test("long Gemini chats paginate and recover checkpoints while retaining an earl
  const earlier=await app.inject({url:durableURL("chat")+"/turns?limit=50&before="+page.json().nextBefore});
  assert.equal(earlier.json().turns.length,50);
  const oldest=await app.inject({url:durableURL("chat")+"/turns?before="+earlier.json().nextBefore});
- assert.deepEqual(oldest.json().turns,[{turnId:"turn-0",userText:fixed,status:"completed",answer:"收到"}]);
+ assert.deepEqual(oldest.json().turns,[{turnId:"turn-0",userText:fixed,status:"completed",answer:"收到",
+  progress:[{label:"context",status:"completed"},{label:"model",status:"completed"}]}]);
 });
 
 for(const optimized of [false,true])test(`managed Task tools re-resolve only authorized nodes (optimized=${optimized})`,async t=>{
@@ -740,4 +741,44 @@ test("session deletion removes transcript and prevents late model writes",async 
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM assistant_conversation_requests").get().n,0);
  assert.equal((await app.inject({url:durableURL("deleted")+"/turns"})).statusCode,404);
  assert.equal((await send(app,input("deleted","again","不得恢复的会话"))).statusCode,404);
+});
+
+test("managed streams expose live execution and keep reasoning out of durable history",async t=>{
+ const started=Promise.withResolvers(),release=Promise.withResolvers();
+ const {app,db}=fixture(t,async()=>{
+  started.resolve();
+  await release.promise;
+  return new Response(
+   'data: {"choices":[{"delta":{"reasoning_content":"transient-thought"}}]}\n\n'+
+   'data: {"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\n'+
+   'data: [DONE]\n\n',{headers:{"content-type":"text/event-stream"}});
+ });
+ const payload=input("visible","turn-progress","hello",{
+  provider:"openai_compatible",channelId:"openai_compatible",baseUrl:"http://localhost:8080/v1"
+ });
+ const pending=send(app,payload,true);
+ try{
+  await Promise.race([started.promise,pending.then(response=>assert.fail(response.body))]);
+  const status=await app.inject({url:durableURL("visible")+"/turns/turn-progress/turn-progress-model"});
+  assert.equal(status.json().state,"submitting");
+  assert.deepEqual(status.json().progress,[{label:"context",status:"completed"},{label:"model",status:"running"}]);
+ }finally{release.resolve();}
+ const result=await pending;
+ assert.match(result.body,/event: reasoning_delta/);
+ assert.match(result.body,/transient-thought/);
+ const page=await app.inject({url:durableURL("visible")+"/turns"});
+ assert.deepEqual(page.json().turns[0].progress,[{label:"context",status:"completed"},{label:"model",status:"completed"}]);
+ assert.ok(!JSON.stringify(db.prepare("SELECT * FROM assistant_conversation_requests").all()).includes("transient-thought"));
+ assert.ok(!(await send(app,payload,true)).body.includes("transient-thought"));
+});
+
+test("schema migration keeps existing assistant replies without synthesizing progress",async t=>{
+ const {app,db}=fixture(t,()=>normalResponse("Earlier answer"));
+ assert.equal((await send(app,input("upgrade","old-turn","Earlier question"))).statusCode,200);
+ db.exec("ALTER TABLE assistant_conversation_requests DROP COLUMN progress_json; UPDATE schema_migrations SET version=43 WHERE version=44");
+ initializeSchema(db);
+ const response=await app.inject({url:durableURL("upgrade")+"/turns"});
+ assert.deepEqual(response.json().turns,[{
+  turnId:"old-turn",userText:"Earlier question",status:"completed",answer:"Earlier answer"
+ }]);
 });

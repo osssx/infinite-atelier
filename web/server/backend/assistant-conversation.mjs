@@ -42,14 +42,40 @@ export function recoverConversationRequests(db){
   WHERE state IN ('pending','submitting')`);
 }
 
+const progressLabels=new Set(["context","model","canvas_get_map","canvas_search_nodes","canvas_read_nodes",
+ "canvas_get_generation_settings","canvas_get_connections","task_read_history","creative_search",
+ "search_skills","activate_skill","read_skill_resource","proposal"]);
+export function createConversationProgress(db,request){
+ const steps=[];
+ return label=>{
+  if(!progressLabels.has(label)||steps.length>=32)return ()=>{};
+  const step={label,status:"running"};
+  steps.push(step);
+  const persist=()=>{
+   try{db.prepare("UPDATE assistant_conversation_requests SET progress_json=? WHERE turn_seq=? AND request_id=? AND state IN ('pending','submitting')")
+    .run(JSON.stringify(steps),request.seq,request.requestId);}
+   catch{/* Progress is observational. */}
+  };
+  persist();
+  return (status="completed")=>{step.status=status;persist();};
+ };
+}
+function requestProgress(row){
+ const steps=row?.progress_json?JSON.parse(row.progress_json):[];
+ return steps.map(step=>{
+  if((step.status!=="running"&&step.status!=="interrupted")||["pending","submitting"].includes(row.state))return step;
+  return {...step,status:row.state==="needs_reconcile"?"needs_reconcile":
+   row.error_code==="assistant_cancelled"?"cancelled":"failed"};
+ });
+}
 export function findConversationRequest(db,{projectId,chatSessionId,turnId,requestId,requestPayload}){
  assertConversation(db,projectId,chatSessionId);
- const row=db.prepare(`SELECT r.state,r.digest,r.response_json,r.error_code
+ const row=db.prepare(`SELECT r.state,r.digest,r.response_json,r.error_code,r.progress_json
  FROM assistant_conversation_turns t JOIN assistant_conversation_requests r ON r.turn_seq=t.seq
  WHERE t.project_id=? AND t.session_id=? AND t.turn_id=? AND r.request_id=?`)
   .get(projectId,chatSessionId,turnId,requestId);
  if(row&&requestPayload&&row.digest!==digest(requestPayload))throw fail("assistant_conversation_request_conflict");
- return row?{state:row.state,response:row.response_json?JSON.parse(row.response_json):null,errorCode:row.error_code}:null;
+ return row?{state:row.state,response:row.response_json?JSON.parse(row.response_json):null,errorCode:row.error_code,...(row.progress_json?{progress:requestProgress(row)}:{})}:null;
 }
 
 function assertActiveProject(db,projectId){
@@ -226,13 +252,15 @@ export function listConversationTurns(db,{projectId,chatSessionId,before=Number.
  const rows=db.prepare("SELECT seq,turn_id,user_text FROM assistant_conversation_turns WHERE project_id=? AND session_id=? AND seq<? ORDER BY seq DESC LIMIT ?")
   .all(projectId,chatSessionId,before,limit+1);
  const more=rows.length>limit;
- const requests=db.prepare("SELECT request_id,state,final,response_json,error_code,policy_json FROM assistant_conversation_requests WHERE turn_seq=? ORDER BY rowid DESC");
+ const requests=db.prepare("SELECT request_id,state,final,response_json,error_code,policy_json,progress_json FROM assistant_conversation_requests WHERE turn_seq=? ORDER BY rowid DESC");
  const turns=rows.slice(0,limit).map(row=>{
   const calls=requests.all(row.seq),final=calls.find(call=>call.final);
   const response=final?JSON.parse(final.response_json):null;
   const failureDetail=calls[0]?.policy_json?JSON.parse(calls[0].policy_json).failureDetail:null;
   const status=calls[0]?.state==="completed"&&!final?"awaiting_followup":calls[0]?.state??"failed";
+  const progress=calls.slice().reverse().flatMap(requestProgress);
   return {turnId:row.turn_id,userText:row.user_text,status,
+   ...(progress.length?{progress}:{}),
    ...(response?{answer:response.actions?.length?
     "助手已提出画布操作。此处没有可核验的执行结果，请查看画布或 Task 记录。":response.answer}:{}),
    ...(calls[0]?.error_code?{errorCode:calls[0].error_code}:{}),

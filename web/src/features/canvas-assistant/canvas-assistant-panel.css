@@ -986,24 +986,85 @@ details > .canvas-assistant-quote-body { border-top: 1px solid var(--assistant-b
   .canvas-assistant-composer .canvas-assistant-draft-input { min-height: 44px; }
 }
 
-.canvas-assistant-reasoning,
-.canvas-assistant-progress {
-    margin-block: 4px;
-    font-size: 0.8rem;
-    color: var(--muted-foreground);
+/* Use the same surfaces and interaction states as the surrounding assistant. */
+.canvas-assistant-process {
+  min-width: 0;
+  margin-block: 5px;
+  border: 1px solid var(--assistant-border);
+  border-radius: 10px;
+  background: var(--assistant-surface);
+  color: var(--assistant-text);
 }
-.canvas-assistant-reasoning button,
-.canvas-assistant-progress summary {
-    cursor: pointer;
+.canvas-assistant-shell .canvas-assistant-process-toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--assistant-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+  list-style: none;
+}
+.canvas-assistant-progress .canvas-assistant-process-toggle {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+.canvas-assistant-process-toggle::-webkit-details-marker { display: none; }
+.canvas-assistant-process-toggle:hover { background: var(--assistant-hover); }
+.canvas-assistant-process-toggle:focus-visible {
+  outline: 2px solid var(--assistant-focus);
+  outline-offset: -2px;
+}
+.canvas-assistant-process-toggle svg { color: var(--assistant-muted); }
+.canvas-assistant-process:is([open], [data-expanded="true"]) .canvas-assistant-process-chevron {
+  transform: rotate(180deg);
 }
 .canvas-assistant-reasoning-text {
-    max-height: 13rem;
-    overflow-y: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    padding: 8px;
+  max-height: 13rem;
+  overflow-y: auto;
+  border-top: 1px solid var(--assistant-border);
+  scrollbar-color: var(--assistant-scrollbar) transparent;
+  padding: 8px 10px;
+  color: var(--assistant-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.canvas-assistant-progress ol {
-    padding-inline-start: 1.5em;
-    list-style: decimal;
+.canvas-assistant-reasoning-note {
+  margin-top: 6px;
+  color: var(--assistant-muted);
+  font-size: 11px;
+}
+.canvas-assistant-process-steps {
+  margin: 0;
+  padding: 5px 10px;
+  border-top: 1px solid var(--assistant-border);
+  list-style: none;
+  font-size: 12px;
+}
+.canvas-assistant-process-steps li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 4px;
+  color: var(--assistant-text);
+}
+.canvas-assistant-process-steps li + li { border-top: 1px solid var(--assistant-border); }
+.canvas-assistant-process-status {
+  flex: none;
+  color: var(--assistant-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.canvas-assistant-process-status[data-status="running"] { color: var(--assistant-text); }
+.canvas-assistant-process-status:is([data-status="failed"], [data-status="needs_reconcile"]) {
+  color: var(--assistant-error);
 }

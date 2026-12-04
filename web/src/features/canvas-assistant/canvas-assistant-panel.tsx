@@ -1,7 +1,7 @@
 import type {FrozenCanvasEditContext} from "./canvas-edit-authorization";
 import {Fragment,useCallback,useEffect,useMemo,useRef,useState,type CSSProperties,type Dispatch,type SetStateAction} from "react";
 import {Modal} from "antd";
-import {AlertCircle,ArrowLeft,ArrowUp,ArrowUpRight,Bot,Check,ChevronDown,ChevronUp,Clock3,Copy,FileText,Image as ImageIcon,Layers3,Link2,LoaderCircle,MessageSquarePlus,ListTodo,Music2,Plus,RefreshCw,Search,Sparkles,Square,Trash2,UserRound,Video,X} from "lucide-react";
+import {AlertCircle,ArrowLeft,ArrowUp,ArrowUpRight,Bot,Brain,Check,ChevronDown,ChevronUp,Clock3,Copy,FileText,Image as ImageIcon,Layers3,Link2,LoaderCircle,MessageSquarePlus,ListTodo,Music2,Plus,RefreshCw,Search,Sparkles,Square,Trash2,UserRound,Video,X} from "lucide-react";
 import {Streamdown,type Components} from "streamdown";
 import {CanvasMarkdownPre} from "@/components/canvas/canvas-markdown-pre";
 import {nanoid} from "nanoid";
@@ -111,20 +111,37 @@ const executionStatuses:Record<string,string>={
 function AssistantExecutionProgress({steps}:{steps?:AssistantProgressStep[]}){
  const latest=steps?.at(-1);
  if(!latest)return null;
- return <details className="canvas-assistant-progress">
-  <summary>执行过程 · {executionLabels[latest.label]} · {executionStatuses[latest.status]}</summary>
-  <ol>{steps?.map((step,index)=><li key={index}>{executionLabels[step.label]} · {executionStatuses[step.status]}</li>)}</ol>
+ return <details className="canvas-assistant-process canvas-assistant-progress">
+  <summary className="canvas-assistant-process-toggle">
+   <ListTodo size={14} aria-hidden="true"/>
+   <span>执行过程</span>
+   <span className="canvas-assistant-process-status" data-status={latest.status}>
+    {executionStatuses[latest.status]}
+   </span>
+   <ChevronDown className="canvas-assistant-process-chevron" size={14} aria-hidden="true"/>
+  </summary>
+  <ol className="canvas-assistant-process-steps" role="list">
+   {steps?.map((step,index)=><li key={index}>
+    <span>{executionLabels[step.label]}</span>
+    <span className="canvas-assistant-process-status" data-status={step.status}>
+     {executionStatuses[step.status]}
+    </span>
+   </li>)}
+  </ol>
  </details>;
 }
 function AssistantReasoningPanel({reasoning}:{reasoning:AssistantReasoning}){
  const [override,setOverride]=useState<boolean|null>(null);
  const expanded=override??!reasoning.hasBody;
- return <div className="canvas-assistant-reasoning">
-  <button type="button" aria-expanded={expanded} onClick={()=>setOverride(!expanded)}>
-   {expanded?"▾":"▸"} 思考过程
+ return <div className="canvas-assistant-process canvas-assistant-reasoning" data-expanded={expanded}>
+  <button type="button" className="canvas-assistant-process-toggle" aria-expanded={expanded}
+   onClick={()=>setOverride(!expanded)}>
+   <Brain size={14} aria-hidden="true"/>
+   <span>思考过程</span>
+   <ChevronDown className="canvas-assistant-process-chevron" size={14} aria-hidden="true"/>
   </button>
   {expanded?<div className="canvas-assistant-reasoning-text">{reasoning.text}
-   {reasoning.truncated?<div>思考过程已截断</div>:null}
+   {reasoning.truncated?<div className="canvas-assistant-reasoning-note">思考过程已截断</div>:null}
   </div>:null}
  </div>;
 }

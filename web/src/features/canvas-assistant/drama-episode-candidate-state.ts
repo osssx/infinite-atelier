@@ -6,7 +6,8 @@ export type EpisodeCandidateChanges=Partial<Omit<DramaEpisode,"id"|"eventItems"|
 export type DramaEpisodeCandidate={episodes?:DramaEpisode[];episodeCount?:number;revision?:number;
  manualChanges?:{originalEpisodeIds:string[];editedEpisodeIds:string[];removedEpisodeIds:string[];updatedAt:string}|null;
  adoption?:{mode:"all"|"selected";episodeIds:string[];appliedEpisodeIds:string[]}|null};
-export type DramaRun={id:string;episodeId:string;status:string;error?:string;candidate?:DramaEpisodeCandidate&{
+export type DramaRunSource={id:string;label:string;version?:string|null;required:boolean};
+export type DramaRun={sources?:DramaRunSource[];id:string;episodeId:string;status:string;error?:string;candidate?:DramaEpisodeCandidate&{
  shots?:{id:string;description:string}[];completedSequenceIds?:string[];adoptedShotIds?:string[];shotCount?:number}};
 export const candidateRevision=(run:DramaRun)=>run.candidate?.revision??0;
 export const hasEpisodeDetails=(run:DramaRun)=>Boolean(run.candidate?.episodes?.length);

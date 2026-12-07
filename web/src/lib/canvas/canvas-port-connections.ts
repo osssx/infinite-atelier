@@ -1,5 +1,5 @@
 import { normalizeConnection } from "@/lib/canvas/canvas-node-geometry";
-import { COMFY_WORKFLOW_MOCK_TYPE, getCanvasNodePorts, getCanvasPort, getCanvasResourceOutputPort, isPortAwareCanvasNode } from "@/lib/canvas/canvas-ports";
+import { COMFY_WORKFLOW_MOCK_TYPE, getCanvasNodePorts, getCanvasPort, getCanvasResourceOutputPort, getCanvasVisiblePorts, isPortAwareCanvasNode } from "@/lib/canvas/canvas-ports";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type ConnectionHandle } from "@/types/canvas";
 
 export type CanvasPortConnectionError =
@@ -87,6 +87,40 @@ export function prepareCanvasPortConnection(
     const remaining = replace ? existing.filter((c) => !occupied.includes(c)) : existing;
     if (createsCycle(src.id, dst.id, remaining)) return { error: "cycle" };
     return { connection: candidate, ...(occupied.length ? { replacedConnectionIds: occupied.map((c) => c.id) } : {}) };
+}
+
+export const connectionCreateTypes = [
+    CanvasNodeType.Text, CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Config,
+] as const;
+export type ConnectionCreateType = (typeof connectionCreateTypes)[number];
+
+export function connectionCreateOriginError(
+    origin: ConnectionHandle,
+    nodes: readonly CanvasNodeData[],
+    connections: readonly CanvasConnection[],
+): CanvasPortConnectionError | undefined {
+    const node = nodes.find(({ id }) => id === origin.nodeId);
+    if (!node) return "missing_node";
+    if (isPortAwareCanvasNode(node) && !getCanvasVisiblePorts(node).some(
+        (port) => port.id === origin.portId && port.direction === origin.handleType,
+    )) return "missing_port";
+    if (node.type === COMFY_WORKFLOW_MOCK_TYPE && origin.handleType === "target" && connections.some(
+        (edge) => edge.toNodeId === origin.nodeId && edge.toPortId === origin.portId,
+    )) return "multiple_sources_for_input";
+}
+
+export function prepareCanvasCreationConnection(
+    origin: ConnectionHandle,
+    candidate: CanvasNodeData,
+    nodes: readonly CanvasNodeData[],
+    connections: readonly CanvasConnection[],
+): CanvasPortConnectionResult {
+    const error = connectionCreateOriginError(origin, nodes, connections);
+    if (error) return { error };
+    return prepareCanvasPortConnection(origin, {
+        nodeId: candidate.id,
+        handleType: origin.handleType === "source" ? "target" : "source",
+    }, [...nodes, candidate], connections);
 }
 
 /** Interactive drag: atomically replace a workflow input's old edge after

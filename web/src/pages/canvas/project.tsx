@@ -108,7 +108,7 @@ import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { DirectorPanel } from "@/components/canvas/director-panel";
 import { commitAssistantCanvasGraphWithSaveBarrier, flushCanvasStorePersistence,awaitCanvasStorePersistence,ensureCreativeNodesLoaded,useCanvasStore,subscribeSavedCanvasGraph,savedCanvasGraphRevision } from "@/stores/canvas/use-canvas-store";
 import { buildCanvasGraphIndex, reuseCanvasSemanticNodes } from "@/lib/canvas/canvas-graph-index";
-import { connectCanvasPortsByDrag, prepareCanvasPortConnection, reconcileComfyArtifactConnections } from "@/lib/canvas/canvas-port-connections";
+import { connectCanvasPortsByDrag, connectionCreateOriginError, connectionCreateTypes, prepareCanvasCreationConnection, reconcileComfyArtifactConnections, type ConnectionCreateType } from "@/lib/canvas/canvas-port-connections";
 import { getCanvasVisiblePorts, pickCanvasDropHandle } from "@/lib/canvas/canvas-ports";
 import { exportSqliteCanvasProject } from "@/features/backend-sync/canvas-project-archive";
 import { applyNodeConfigPatch, audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@/lib/canvas/canvas-node-factory";
@@ -1044,27 +1044,47 @@ function AtelierCanvasPage() {
         return () => window.removeEventListener("keydown", handleKey, true);
     }, [exitNodeReferenceSelection, referencePickerNodeId]);
 
-    const createConnectedNode = useCallback(
-        (type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Config | CanvasNodeType.Video | CanvasNodeType.Audio, pending: PendingConnectionCreate) => {
+    const buildConnectionCandidate = useCallback(
+        (type: ConnectionCreateType, position: Position) => {
             const metadata = type === CanvasNodeType.Config ? { ...(!effectiveConfig.comfyWorkflowDefaults?.image?{model:effectiveConfig.imageModel||effectiveConfig.model}:{}), size: effectiveConfig.size, count: getGenerationCount(effectiveConfig.canvasImageCount || effectiveConfig.count) } : undefined;
-            const newNode = createCanvasNode(type, pending.position, metadata);
-            const otherHandle: ConnectionHandle = { nodeId: newNode.id, handleType: pending.connection.handleType === "source" ? "target" : "source" };
-            const resolved = prepareCanvasPortConnection(pending.connection, otherHandle, [...nodesRef.current, newNode], connectionsRef.current);
+            return createCanvasNode(type, position, metadata);
+        },
+        [effectiveConfig.canvasImageCount, effectiveConfig.count, effectiveConfig.imageModel, effectiveConfig.model, effectiveConfig.size, effectiveConfig.comfyWorkflowDefaults?.image],
+    );
+    const connectionCreateMenu = useMemo(() => {
+        if (!pendingConnectionCreate) return null;
+        const { connection, position } = pendingConnectionCreate;
+        const error = connectionCreateOriginError(connection, nodes, connections);
+        return {
+            occupied: error === "multiple_sources_for_input",
+            candidates: error ? [] : connectionCreateTypes.filter((type) =>
+                !!prepareCanvasCreationConnection(connection, buildConnectionCandidate(type, position), nodes, connections).connection),
+        };
+    }, [pendingConnectionCreate, nodes, connections, buildConnectionCandidate]);
+
+    const createConnectedNode = useCallback(
+        (type: ConnectionCreateType, pending: PendingConnectionCreate) => {
+            const newNode = buildConnectionCandidate(type, pending.position);
+            const resolved = prepareCanvasCreationConnection(pending.connection, newNode, nodesRef.current, connectionsRef.current);
             if (!resolved.connection) {
-                message.warning(resolved.error === "legacy_target_not_supported"
-                    ? "请连接到具有类型化输入端口的工作流节点"
-                    : t("canvas.projectPage.configConnection"));
+                message.warning(t(resolved.error === "multiple_sources_for_input"
+                    ? "canvas.createMenu.disconnectFirst"
+                    : "canvas.createMenu.noCompatibleNodes"));
                 return;
             }
-            setNodes((prev) => [...prev, newNode]);
-            setConnections((prev) => [...prev, { id: nanoid(), ...resolved.connection! }]);
+            const nextNodes = [...nodesRef.current, newNode];
+            const nextConnections = [...connectionsRef.current, { id: nanoid(), ...resolved.connection }];
+            nodesRef.current = nextNodes;
+            connectionsRef.current = nextConnections;
+            setNodes(nextNodes);
+            setConnections(nextConnections);
             setSelectedNodeIds(new Set([newNode.id]));
             setSelectedConnectionId(null);
             if (type !== CanvasNodeType.Text && type !== CanvasNodeType.Audio) setDialogNodeId(newNode.id);
             setPendingConnectionCreate(null);
             setConnecting(null);
         },
-        [effectiveConfig.canvasImageCount, effectiveConfig.count, effectiveConfig.imageModel, effectiveConfig.model, effectiveConfig.size, message, setConnecting, t],
+        [buildConnectionCandidate, message, setConnecting, t],
     );
 
     const cancelPendingConnectionCreate = useCallback(() => {
@@ -4885,7 +4905,7 @@ function AtelierCanvasPage() {
                         </button>;
                     }) : null}
                     <SelectionOverlay selectionBox={selectionBox} scale={viewport.k} />
-                    {pendingConnectionCreate ? <ConnectionCreateMenu pending={pendingConnectionCreate} canvasRef={containerRef} viewport={viewport} onCreate={(type) => createConnectedNode(type, pendingConnectionCreate)} onClose={cancelPendingConnectionCreate} /> : null}
+                    {pendingConnectionCreate && connectionCreateMenu ? <ConnectionCreateMenu pending={pendingConnectionCreate} {...connectionCreateMenu} canvasRef={containerRef} viewport={viewport} onCreate={(type) => createConnectedNode(type, pendingConnectionCreate)} onClose={cancelPendingConnectionCreate} /> : null}
                     {nodeCreatePosition ? (
                         <NodeCreateMenu
                             position={nodeCreatePosition}

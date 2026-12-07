@@ -743,9 +743,13 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
   async generate(config,input,baseline,signal,repair){
    if(!assistantChat)throw Object.assign(Error("assistant_unavailable"),{code:"assistant_unavailable"});
    const stage=input.stage==="episodes"?"episodes":"storyboard";
-   const context=JSON.stringify({episode:input.episode,scope:input.scope,assets:input.assets,
+   const includes=id=>!input.usedSources||input.usedSources.some(source=>source.id===id);
+   const assets=includes("assetDetails")?input.assets:input.assets?.map(({id,kind,name,variants})=>({
+    id,kind,name,variants:variants?.map(({id,name})=>({id,name}))
+   }));
+   const context=JSON.stringify({episode:input.episode,scope:input.scope,assets,
     ...(stage==="episodes"?{existingEpisodes:baseline}:{existingShots:baseline}),
-    sourceParagraphs:input.paragraphs,artDirection:input.artDirection,visualStyle:input.visualStyle});
+    sourceParagraphs:input.paragraphs,...(includes("style")?{artDirection:input.artDirection,visualStyle:input.visualStyle}:{})});
    const prompt=buildDramaStagePrompt({stage,targetEpisodes:input.targetEpisodes,sourceText:input.story,sourceParagraphs:input.paragraphs,context})+
     (stage==="episodes"?"\n输出 episodes。scope.episodeId 非 * 时仅重写该集，保留该集 ID、场次 ID、场次顺序和原文范围，不改写其他集。已有场次逐个返回，不新增或删除场次；已有 eventRefs 用原稳定事件 ID，无法可靠调整时保留原引用供审核。":
     "\n只输出 episode.id 指定集的镜头。scope.sequenceId 存在时只输出该场并为每镜复用该 ID。scope.shotId 存在时只输出该镜头。所有角色造型、场景和道具 ID 都必须来自已确认 assets；不得把原文出现但未登记的道具编造成 propIds/keyPropIds，若无合法道具则这两个数组均为 []。");
@@ -846,7 +850,13 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
   properties:{requestId:idSchema,nodeId:canvasNodeIdSchema,episodeId:{type:"string",minLength:1,maxLength:128},
    sequenceId:{type:"string",minLength:1,maxLength:128},shotId:{type:"string",minLength:1,maxLength:128},
    channelId:idSchema,provider:{enum:["openai","openai_compatible","google_gemini"]},
-   baseUrl:{type:"string",maxLength:1024},model:{type:"string",minLength:1,maxLength:128}}}}},req=>dramaRuns.submit(req.params.id,req.body));
+   baseUrl:{type:"string",maxLength:1024},model:{type:"string",minLength:1,maxLength:128},
+   sourceSelection:{type:"object",additionalProperties:false,required:["token","optional"],properties:{
+    token:{type:"string",pattern:"^[a-f0-9]{64}$"},optional:{type:"array",maxItems:2,uniqueItems:true,items:{enum:["assetDetails","style"]}}}}}}}},req=>dramaRuns.submit(req.params.id,req.body));
+ app.get(dramaRunPath+"/sources",{schema:{querystring:{type:"object",additionalProperties:false,
+  required:["nodeId","episodeId"],properties:{nodeId:canvasNodeIdSchema,episodeId:{type:"string",minLength:1,maxLength:128},
+   sequenceId:{type:"string",minLength:1,maxLength:128},shotId:{type:"string",minLength:1,maxLength:128}}}}},
+  req=>dramaRuns.previewSources(req.params.id,req.query));
  app.get(dramaRunPath,{schema:{querystring:{type:"object",required:["nodeId"],properties:{nodeId:canvasNodeIdSchema}}}},
   req=>dramaRuns.list(req.params.id,req.query.nodeId));
   app.get(`${dramaRunPath}/:runId`,req=>dramaRuns.get(req.params.id,req.params.runId));

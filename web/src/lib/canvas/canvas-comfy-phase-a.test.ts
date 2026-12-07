@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/i18n", () => ({ default: { t: (key: string) => key } }));
 import { registerBuiltinNodes } from "@/components/canvas/nodes/builtin-nodes";
-import { connectCanvasPortsByDrag, prepareCanvasPortConnection, reconcileComfyArtifactConnections, validateCanvasPortConnections } from "./canvas-port-connections";
+import { connectCanvasPortsByDrag, connectionCreateTypes, prepareCanvasCreationConnection, prepareCanvasPortConnection, reconcileComfyArtifactConnections, validateCanvasPortConnections } from "./canvas-port-connections";
 import { prepareCanvasExternalInputSnapshot, resolveCanvasInputValue } from "./canvas-external-input-snapshot";
 import { COMFY_WORKFLOW_MOCK_TYPE, CANVAS_PORT_EDGE_PADDING, CANVAS_PORT_MIN_PITCH, getCanvasPortAnchor, getCanvasPortHitSize, getCanvasPortOffset, getCanvasVisiblePorts, getCanvasNodePorts, getMinimumCanvasPortNodeHeight, getCanvasResourceOutputPorts, MOCK_COMFY_PORTS, pickCanvasDropHandle } from "./canvas-ports";
 import { applyNodeConfigPatch,createCanvasNode } from "./canvas-node-factory";
@@ -23,6 +23,53 @@ const n = (id: string, type: string, metadata: CanvasNodeData["metadata"] = {}):
 const h = (nodeId: string, handleType: "source" | "target", portId?: string): ConnectionHandle => ({ nodeId, handleType, portId });
 const link = (a: ConnectionHandle, b: ConnectionHandle, nodes: CanvasNodeData[], connections: CanvasConnection[]) =>
     prepareCanvasPortConnection(a, b, nodes, connections);
+
+describe("creating a node from a canvas port", () => {
+    const workflow = (...ports: CanvasPortDescriptor[]) => n("workflow", COMFY_WORKFLOW_MOCK_TYPE, { comfyPorts: ports });
+    const input = (valueKind: CanvasPortDescriptor["valueKind"], canvasVisible = true): CanvasPortDescriptor =>
+        ({ id: "custom-input", label: "Input", direction: "target", valueKind, canvasVisible });
+    const candidates = (origin: ConnectionHandle, nodes: CanvasNodeData[], edges: CanvasConnection[] = []) =>
+        connectionCreateTypes.flatMap((type) => {
+            const candidate = createCanvasNode(type, { x: 100, y: 200 });
+            const { connection } = prepareCanvasCreationConnection(origin, candidate, nodes, edges);
+            return connection ? [{ type, ...connection }] : [];
+        });
+
+    it.each([
+        ["STRING", CanvasNodeType.Text, "text"],
+        ["IMAGE", CanvasNodeType.Image, "image"],
+        ["VIDEO", CanvasNodeType.Video, "video"],
+        ["AUDIO", CanvasNodeType.Audio, "audio"],
+    ] as const)("offers the %s resource and wires the exact input", (kind, type, portId) => {
+        expect(candidates(h("workflow", "target", "custom-input"), [workflow(input(kind))])).toEqual([
+            { type, fromNodeId: expect.any(String), fromPortId: portId, toNodeId: "workflow", toPortId: "custom-input" },
+        ]);
+    });
+
+    it("keeps legacy config connections oriented toward Config", () => {
+        const config = n("config", CanvasNodeType.Config);
+        expect(candidates(h(config.id, "target"), [config]).map(({ type, toNodeId }) => [type, toNodeId]))
+            .toEqual(connectionCreateTypes.filter((type) => type !== CanvasNodeType.Config).map((type) => [type, config.id]));
+    });
+
+    it("keeps an occupied input, and rejects a port hidden or removed before selection", () => {
+        const origin = h("workflow", "target", "custom-input");
+        const image = n("new-image", CanvasNodeType.Image);
+        const edge = { id: "existing", fromNodeId: "old-image", toNodeId: "workflow", toPortId: "custom-input" };
+        expect(prepareCanvasCreationConnection(origin, image, [workflow(input("IMAGE"))], [])).toHaveProperty("connection");
+        expect(prepareCanvasCreationConnection(origin, image, [workflow(input("IMAGE"))], [edge])).toEqual({ error: "multiple_sources_for_input" });
+        for (const liveGraph of [[workflow(input("IMAGE", false))], [workflow()], []]) {
+            expect(prepareCanvasCreationConnection(origin, image, liveGraph, []).connection).toBeUndefined();
+        }
+    });
+
+    it("has no candidates for a MASK input or an IMAGE workflow output", () => {
+        expect(candidates(h("workflow", "target", "custom-input"), [workflow(input("MASK"))])).toEqual([]);
+        expect(candidates(h("workflow", "source", "result"), [
+            workflow({ id: "result", label: "Result", direction: "source", valueKind: "IMAGE" }),
+        ])).toEqual([]);
+    });
+});
 
 describe("unbound ComfyUI workflows expose no canvas sockets",()=>{
     it("creates a genuinely empty workflow node in the add-node menu",()=>{

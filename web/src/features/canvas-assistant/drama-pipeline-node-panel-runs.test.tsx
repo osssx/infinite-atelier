@@ -168,6 +168,9 @@ it.each((["episodes","storyboard"] as const).flatMap(kind=>[...(["ready","failed
  let completed=false;
  const submit=vi.fn();
  vi.mocked(canvasApi).mockImplementation((async(path:string,method?:string)=>{
+  if(path.includes("/drama-pipeline/runs/sources?"))return {token:"a".repeat(64),sources:[
+   {id:"story",label:"已确认原文",required:true},{id:"style",label:"影片风格",required:false}
+  ]};
   if(path.endsWith("/drama-pipeline/runs")&&method==="POST"){
    submit();await pending;
    if(outcome==="rejected")throw new Error("生成请求失败");
@@ -198,6 +201,11 @@ it.each((["episodes","storyboard"] as const).flatMap(kind=>[...(["ready","failed
   expect(button).toBeTruthy();
   await act(async()=>button.click());
   expect(saveBeforeRun).toHaveBeenCalledTimes(1);
+  expect(submit).not.toHaveBeenCalled();
+  const confirm=[...workspace.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent?.trim()==="确认资料并生成")!;
+  expect(confirm).toBeTruthy();
+  await act(async()=>confirm.click());
+  expect(saveBeforeRun).toHaveBeenCalledTimes(2);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(document.querySelector("[data-drama-task-status]")?.textContent).toContain("模型生成与校验");
   expect(active()).toBe(editor);

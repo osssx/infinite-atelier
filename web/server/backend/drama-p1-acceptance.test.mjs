@@ -209,6 +209,12 @@ test("video prompt drafts send only chosen materials and atomically adopt a subs
  for(const id of ["story","assets","episodes","board"])confirm(db,"prompts",id,id+"-v1");
  let calls=0,invalid=false;
  const app=buildApp({db,authorize:()=>true,assistantChat:async options=>{
+  if(!options.providerPayloadGuard){
+   const prompt=options.messages.at(-1).content;
+   assert.match(prompt,/Hero/);
+   assert.doesNotMatch(prompt,/Main character|Shared scene/);
+   return {answer:JSON.stringify({shots:[first]})};
+  }
   options.providerPayloadGuard();options.onStep("model")();calls++;
   assert.match(options.messages[0].content,/Main character/);
   assert.doesNotMatch(options.messages[0].content,/Shared scene|Unselected shot/);
@@ -243,5 +249,20 @@ test("video prompt drafts send only chosen materials and atomically adopt a subs
   const production=node(getProject(db,"prompts").document,"board").metadata.dramaShotProduction;
   assert.deepEqual(Object.keys(production),["second"]);
   assert.equal(production.second.promptOverride.text,"Second prompt");
+  const runs="/api/v1/projects/prompts/drama-pipeline/runs";
+  const previewSources=await app.inject({url:runs+"/sources?nodeId=board&episodeId=ep-one&shotId=first"});
+  assert.equal(previewSources.statusCode,200,previewSources.body);
+  assert.ok(previewSources.json().sources.some(item=>item.id==="assetDetails"&&!item.required));
+  const run={requestId:"source-selection",nodeId:"board",episodeId:"ep-one",shotId:"first",
+   channelId:"openai",provider:"openai",model:"fixture",sourceSelection:{token:"a".repeat(64),optional:[]}};
+  assert.equal((await app.inject({method:"POST",url:runs,payload:run})).statusCode,409);
+  run.sourceSelection.token=previewSources.json().token;
+  const generated=await app.inject({method:"POST",url:runs,payload:run});
+  assert.equal(generated.statusCode,200,generated.body);
+  assert.equal(generated.json().status,"ready",generated.body);
+  assert.ok(generated.json().sources.every(item=>item.required));
+  const saved=await app.inject({url:runs+"/source-selection/preview"});
+  assert.equal(saved.json().sourceChanged,false,saved.body);
+
  }finally{await app.close();}
 });

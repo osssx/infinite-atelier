@@ -33,7 +33,7 @@ import {buildDramaSketchPrompt} from "./drama-storyboard-sketch";
 import { DramaEpisodeFields } from "./drama-episode-fields";
 import {DramaEpisodeCandidates} from "./drama-episode-candidates";
 import {DramaEpisodeAdoptionReview,type EpisodeAdoptionSelection} from "./drama-episode-adoption-review";
-import {candidateRevision,hasEpisodeDetails,mergeCandidateRuns,type DramaRun,type EpisodeCandidateChanges,type WholeEpisodeChanges} from "./drama-episode-candidate-state";
+import {candidateRevision,hasEpisodeDetails,mergeCandidateRuns,type DramaRun,type DramaRunSource,type EpisodeCandidateChanges,type WholeEpisodeChanges} from "./drama-episode-candidate-state";
 import { readEpisodeDraft } from "../../../server/canvas-text-content.mjs";
 import type {DramaBatchCreateResult} from "./drama-video-config";
 import {useDramaFeedback,describeDramaFeedbackError,dramaRunStatus,DramaInlineFeedback,type DramaFeedbackLevel} from "./drama-feedback";
@@ -183,6 +183,7 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
     const [expandedRuns,setExpandedRuns] = useState<Record<string,boolean>>({});
     const [adoptedFollowUp,setAdoptedFollowUp]=useState<{id:string;value:string;beforeVersion?:string}[]>([]);
     const [localVideoSelection,setLocalVideoSelection]=useState<string[]>();
+    const [runSources,setRunSources]=useState<{key:string;token:string;sources:DramaRunSource[];optional:string[]}>();
     const [selectedCandidates,setSelectedCandidates] = useState<Record<string,string[]>>({});
     const [runPreviews,setRunPreviews] = useState<Record<string,DramaRunPreview>>({});
     const runActionRef=useRef(false);
@@ -977,6 +978,17 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
             </select>
         </>}
         </>}
+        {(storyboard||episodePlanning)&&runSources?.key===JSON.stringify([node.id,selectedEpisode,selectedSequence,selectedRunShot])&&
+          <fieldset className="basis-full space-y-1 rounded-md border p-2" style={{borderColor:theme.node.stroke}} disabled={generating}>
+            <legend>本轮发送资料</legend>
+            {runSources.sources.map(source=><label key={source.id} className="flex gap-2">
+                <input type="checkbox" disabled={source.required} checked={source.required||runSources.optional.includes(source.id)}
+                    onChange={()=>setRunSources(current=>current?{...current,optional:current.optional.includes(source.id)?
+                        current.optional.filter(id=>id!==source.id):[...current.optional,source.id]}:current)}/>
+                <span>{source.label}{source.version? " · "+source.version.slice(0,12):""}{source.required?"（必选）":""}</span>
+            </label>)}
+            <button type="button" className="underline" onClick={()=>setRunSources(undefined)}>取消</button>
+          </fieldset>}
         {(stage === "assets" || stage === "episodes" || stage === "storyboard") ? <Button size={inlineEditor && !assetEditorExpanded ? "small" : "middle"} className={compactStoryboardActions?"shrink-0":undefined} style={control} loading={generating} onClick={async () => {
             const title=storyboard?"分镜候选":episodePlanning?"剧集候选":"资产候选";
             const target=storyboard?scopeLabel:episodePlanning?(episodeDraft?.episodes.find(item=>item.id===selectedEpisode)?.title||"完整剧集计划"):(supplementalEpisodes.find(item=>item.id===assetEpisode)?.title||"完整故事");
@@ -995,15 +1007,25 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                 const context = assetPlanning && assetEpisode ? JSON.stringify({episode:supplementalEpisodes.find(item=>item.id===assetEpisode),existingAssets:previous?.assets??[]})+"仅补提选定剧集使用的资产。"+baseContext : stage === "storyboard" ? `${baseContext}\n\n已确认场景白名单：${JSON.stringify(scenes.map(scene => ({id:scene.id,name:scene.name,description:scene.description})))}。台阶、墙边等局部位置写入画面描述，sceneId 使用所属的已确认场景 ID。确实没有可引用场景时省略 sceneId。` : baseContext;
                 if (stage === "storyboard" && storyboardGenerationBlock) throw Error(storyboardGenerationBlock);
                 if (stage !== "storyboard" && !sourceText.trim()) throw Error("请先确认原文");
+                const sourceKey=JSON.stringify([node.id,selectedEpisode,selectedSequence,selectedRunShot]);
+                const scope={nodeId:node.id,episodeId:selectedEpisode||"*",
+                    ...(selectedSequence?{sequenceId:selectedSequence}:{}),...(selectedRunShot?{shotId:selectedRunShot}:{})};
+                if((storyboard||episodePlanning)&&runSources?.key!==sourceKey){
+                    await onBeforeDramaRun?.();
+                    const preview=await canvasApi<{token:string;sources:DramaRunSource[]}>(runPath+"/sources?"+new URLSearchParams(scope),"GET");
+                    setRunSources({...preview,key:sourceKey,optional:preview.sources.filter(item=>!item.required).map(item=>item.id)});
+                    return;
+                }
                 task?.phase("准备模型渠道");
                 await ensureSqliteModelChannelForExecution(channel, provider);
                 if (storyboard||episodePlanning) {
                     task?.phase("保存当前草案");
                     await onBeforeDramaRun?.();
                     task?.phase("模型生成与校验");
-                    const run=await canvasApi<DramaRun>(runPath,"POST",{requestId:crypto.randomUUID(),nodeId:node.id,
-                        episodeId:selectedEpisode||"*",sequenceId:selectedSequence||undefined,shotId:selectedRunShot||undefined,
+                    const run=await canvasApi<DramaRun>(runPath,"POST",{requestId:crypto.randomUUID(),
+                        ...scope,sourceSelection:runSources?{token:runSources.token,optional:runSources.optional}:undefined,
                         channelId:channel.id,provider,baseUrl:channel.baseUrl,model:modelOptionName(model)});
+                    setRunSources(undefined);
                     setRuns(current=>[run,...current.filter(item=>item.id!==run.id)]);
                     if(run.status==="ready"){
                         const count=storyboard?(run.candidate?.shots?.length??run.candidate?.shotCount):(run.candidate?.episodes?.length??run.candidate?.episodeCount);
@@ -1046,9 +1068,10 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                 setDraft(answer);
                 report("generate","success","已生成草案，请检查并保存或确认");
                 onChange({dramaDraft:answer});
-            } catch (error) { reportError("generate",error,title+"生成失败"); }
+            } catch (error) {
+                if(error instanceof Error&&error.message.includes("drama_run_sources_changed"))setRunSources(undefined); reportError("generate",error,title+"生成失败"); }
             finally { task?.end();setGenerating(false); }
-        }} title={storyboardGenerationBlock&&storyboard?storyboardGenerationBlock:undefined} disabled={!projectId || assetEditing || videoEditing || (versioned && versionBusy) || (storyboard && Boolean(storyboardGenerationBlock))}>{storyboard ? "生成分镜候选" : episodePlanning ? "生成剧集候选" : assetPlanning ? "生成资产候选" : "生成草案"}</Button> : null}
+        }} title={storyboardGenerationBlock&&storyboard?storyboardGenerationBlock:undefined} disabled={!projectId || assetEditing || videoEditing || (versioned && versionBusy) || (storyboard && Boolean(storyboardGenerationBlock))}>{(storyboard||episodePlanning)&&runSources?.key===JSON.stringify([node.id,selectedEpisode,selectedSequence,selectedRunShot])?"确认资料并生成":storyboard ? "生成分镜候选" : episodePlanning ? "生成剧集候选" : assetPlanning ? "生成资产候选" : "生成草案"}</Button> : null}
         </div>
         {storyboard&&storyboardGenerationBlock&&<p role="status" className="shrink-0 text-xs" style={{color:theme.node.muted}}>{storyboardGenerationBlock}</p>}
         {storyboard && !compactStoryboardActions && migrationPanel}
@@ -1170,6 +1193,10 @@ export function DramaPipelineNodePanel({ node, onChange, onCreateVideoConfigs, v
                      {item.after&&<p className="break-words">候选镜头 {item.after.order}：{item.after.description}</p>}
                  </label>)}
              </div>}
+             {run.sources?.length?<details className="rounded-md border p-2 text-xs" style={{borderColor:theme.node.stroke}}>
+                 <summary>执行过程 · {["ready","adopted"].includes(run.status)?"本轮发送资料":"已确认资料范围"}</summary>
+                 <ul>{run.sources.map(source=><li key={source.id}>{source.label}{source.version?" · "+source.version:""}</li>)}</ul>
+             </details>:null}
              {storyboard&&["ready","adopted"].includes(run.status)&&!runPreviews[run.id]&&<div><DramaInlineFeedback theme={theme} level="info">请先加载最新差异预览，再选择采用。</DramaInlineFeedback><Button size="small" style={control} disabled={runActionBusy} onClick={()=>loadRunDetails(run)}>重新加载差异预览</Button></div>}
              {storyboard&&run.status==="ready"&&<Button size="small" style={control} disabled={runActionBusy||Boolean(feedback?.task)||!onAdoptDramaRun||!runPreviews[run.id]||
                  !selectedCandidates[run.id]?.length||runPreviews[run.id].sourceChanged||

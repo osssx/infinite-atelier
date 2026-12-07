@@ -393,6 +393,8 @@ export default {
             item: "Element",
         },
         createMenu: {
+            disconnectFirst: "Disconnect this port’s existing connection first",
+            noCompatibleNodes: "No compatible nodes",
             fromNode: "Generate from this node",
             close: "Close",
             text: "Generate text",

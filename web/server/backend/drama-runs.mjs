@@ -117,14 +117,31 @@ export function gatherDramaRunSources(document,nodeId,episodeId,scope={}){
  return {node,input,revisions,parsed,baseline,contains};
 }
 
+function runSourceDigest({usedSources:_usedSources,...input}){return digest(input);}
+
+function describeRunSources({input,baseline,revisions}){
+ const sources=[{id:"story",label:"已确认原文与段落索引",version:revisions.at(-1)?.revisionId,required:true}];
+ if(baseline.length)sources.push({id:"baseline",label:"本次范围的现有草案",version:digest(baseline),required:true});
+ if(input.stage!=="episodes"){
+  sources.push({id:"episode",label:"已确认剧集："+input.episode.title,version:revisions[1].revisionId,required:true});
+  sources.push({id:"assets",label:"已确认资产名称和引用 ID",version:revisions[0].revisionId,required:true});
+  if(input.assets.some(asset=>asset.description||asset.variants?.some(variant=>variant.description)))
+   sources.push({id:"assetDetails",label:"角色、场景和道具说明",version:revisions[0].revisionId,required:false});
+  if(input.visualStyle||Object.values(input.artDirection??{}).some(Boolean))
+   sources.push({id:"style",label:"影片风格和美术方向",version:revisions[2].revisionId,required:false});
+ }
+ return {token:digest({input,baseline,revisions}),sources};
+}
+
 export function createDramaRunService({db,getProject,validateDocument,emitEvent,generate}){
  const controllers=new Map();
  const runKey=(projectId,id)=>JSON.stringify([projectId,id]);
- const find=(projectId,id)=>db.prepare("SELECT * FROM drama_runs WHERE project_id=? AND id=?").get(projectId,id);
+ const find=(projectId,id)=>db.prepare("SELECT *,json_extract(frozen,'$.input.usedSources') AS sources FROM drama_runs WHERE project_id=? AND id=?").get(projectId,id);
  const view=row=>{
   const candidate=row.candidate?JSON.parse(row.candidate):null;
   if(Array.isArray(candidate?.episodes)&&candidate.revision===undefined)candidate.revision=0;
-  return {id:row.id,nodeId:row.node_id,episodeId:row.episode_id,status:row.state,candidate,error:row.error};
+  return {id:row.id,nodeId:row.node_id,episodeId:row.episode_id,status:row.state,candidate,error:row.error,
+   ...(row.sources?{sources:JSON.parse(row.sources)}:{})};
  };
  const get=(projectId,id)=>{
   getProject(db,projectId);
@@ -244,11 +261,11 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
   }finally{controllers.delete(key);}
   return get(projectId,requestId);
  }
- async function submit(projectId,{requestId,nodeId,episodeId,sequenceId,shotId,channelId,provider,model,baseUrl}){
+ async function submit(projectId,{requestId,nodeId,episodeId,sequenceId,shotId,channelId,provider,model,baseUrl,sourceSelection}){
   const config={channelId,provider,model,
    ...(provider==="openai_compatible"?{baseUrl:normalizeOpenAiCompatBaseUrl(baseUrl)}:{})};
   const scope={...(sequenceId?{sequenceId}:{}),...(shotId?{shotId}:{})};
-  const fingerprint=digest({nodeId,episodeId,scope,config});
+  const fingerprint=digest({nodeId,episodeId,scope,config,...(sourceSelection?{sourceSelection}:{})});
   const frozen=writeTransaction(db,()=>{
    const project=getProject(db,projectId);
    const existing=find(projectId,requestId);
@@ -257,6 +274,14 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
     return null;
    }
    const {input,baseline,revisions}=gatherDramaRunSources(project.document,nodeId,episodeId,scope);
+   if(sourceSelection){
+    const preview=describeRunSources({input,baseline,revisions});
+    if(preview.token!==sourceSelection.token)throw fail("drama_run_sources_changed");
+    const optional=new Set(sourceSelection.optional);
+    if(sourceSelection.optional.some(id=>!preview.sources.some(source=>source.id===id&&!source.required)))
+     throw fail("drama_run_sources_invalid",422);
+    input.usedSources=preview.sources.filter(source=>source.required||optional.has(source.id));
+   }
    const frozen={input,baseline,config,revisions};
    db.prepare("INSERT INTO drama_runs VALUES(?,?,?,?,?,?,'running',NULL,NULL)")
     .run(projectId,requestId,nodeId,episodeId,fingerprint,stableJson(frozen));
@@ -318,7 +343,7 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
   function episodeAdoptionPlan(project,row,frozen,candidate,gathered){
    const {input,baseline,parsed,revisions}=gathered;
    return planEpisodeAdoption({document:project.document,nodeId:row.node_id,scope:row.episode_id,current:parsed.episodes,
-    baseline:frozen.baseline,candidate,paragraphs:input.paragraphs,sourceChanged:digest(input)!==digest(frozen.input)||
+    baseline:frozen.baseline,candidate,paragraphs:input.paragraphs,sourceChanged:digest(input)!==runSourceDigest(frozen.input)||
     Array.isArray(frozen.revisions)&&digest(revisions)!==digest(frozen.revisions),inputFence:{input,revisions,baseline}});
   }
   function preview(projectId,id){
@@ -335,7 +360,7 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
    const {input,baseline}=gatherDramaRunSources(project.document,row.node_id,row.episode_id,frozen.input.scope);
    const diff=planDramaShotDiff({baseline:frozen.baseline,current:baseline,candidate:candidate.shots,
     adoptedShotIds:candidate.adoptedShotIds,adoptedRemovedShotIds:candidate.adoptedRemovedShotIds});
-   const sourceChanged=digest(input)!==digest(frozen.input);
+   const sourceChanged=digest(input)!==runSourceDigest(frozen.input);
    return {runId:id,status:row.state,sourceChanged,...diff,
     fullAdoptBlocked:sourceChanged||diff.fullAdoptBlocked};
   }
@@ -357,7 +382,7 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
     const frozen=JSON.parse(row.frozen);
     const gathered=gatherDramaRunSources(project.document,row.node_id,row.episode_id,frozen.input.scope);
     const {node,input,baseline,parsed,contains}=gathered;
-    if(digest(input)!==digest(frozen.input))throw fail("drama_candidate_conflict");
+    if(digest(input)!==runSourceDigest(frozen.input))throw fail("drama_candidate_conflict");
     const candidate=JSON.parse(row.candidate);
     if(frozen.input.stage==="episodes"){
      if(shotIds)throw fail("drama_episode_scope_invalid",422);
@@ -443,9 +468,12 @@ export function createDramaRunService({db,getProject,validateDocument,emitEvent,
   if(!claimed.changes)return get(projectId,id);
   return execute(projectId,id,JSON.parse(row.frozen));
  }
- return {submit,get,preview,adopt,cancel,retry,patchEpisode,deleteEpisode,discard,readEpisodeOptimizationScope,list(projectId,nodeId){
+ return {submit,get,preview,adopt,previewSources(projectId,{nodeId,episodeId,sequenceId,shotId}){
+  const project=getProject(db,projectId);
+  return describeRunSources(gatherDramaRunSources(project.document,nodeId,episodeId,{...(sequenceId?{sequenceId}:{}),...(shotId?{shotId}:{})}));
+ },cancel,retry,patchEpisode,deleteEpisode,discard,readEpisodeOptimizationScope,list(projectId,nodeId){
   getProject(db,projectId);
-  return db.prepare(`SELECT id,node_id,episode_id,state,error,
+  return db.prepare(`SELECT id,node_id,episode_id,state,error,json_extract(frozen,'$.input.usedSources') AS sources,
    CASE WHEN candidate IS NULL THEN NULL WHEN json_extract(frozen,'$.input.stage')='episodes' THEN
     json_object('episodes',json('[]'),'episodeCount',json_array_length(candidate,'$.episodes'),
     'revision',COALESCE(json_extract(candidate,'$.revision'),0),'manualChanges',json_extract(candidate,'$.manualChanges'),'adoption',json_extract(candidate,'$.adoption')) ELSE json_object('shots',json('[]'),

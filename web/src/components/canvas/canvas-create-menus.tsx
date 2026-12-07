@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasPopupPosition } from "@/lib/canvas/canvas-popup-position";
+import type { ConnectionCreateType } from "@/lib/canvas/canvas-port-connections";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { listNodeDefinitions } from "@/lib/canvas/node-registry";
 import { CanvasNodeType, type ConnectionHandle, type Position, type ViewportTransform } from "@/types/canvas";
@@ -20,6 +21,14 @@ type CanvasMenuLocation = {
 };
 
 const canvasCreateMenuClassName = "z-[1200] max-h-[70vh] w-[248px] overflow-y-auto rounded-[14px] border p-2 shadow-2xl backdrop-blur thin-scrollbar";
+
+const connectionOptions = {
+    [CanvasNodeType.Text]: { icon: List, label: "canvas.createMenu.text" },
+    [CanvasNodeType.Image]: { icon: ImageIcon, label: "canvas.createMenu.image" },
+    [CanvasNodeType.Video]: { icon: Video, label: "canvas.createMenu.video" },
+    [CanvasNodeType.Audio]: { icon: Music2, label: "canvas.createMenu.audio" },
+    [CanvasNodeType.Config]: { icon: Settings2, label: "canvas.createMenu.config" },
+} as const;
 
 /** Keep canvas-world anchors, but render menus as fixed-size screen overlays. */
 function useCanvasMenuPlacement(anchor: Position, { canvasRef, viewport }: CanvasMenuLocation) {
@@ -66,13 +75,17 @@ function useCanvasMenuPlacement(anchor: Position, { canvasRef, viewport }: Canva
 
 export function ConnectionCreateMenu({
     pending,
+    candidates,
+    occupied,
     canvasRef,
     viewport,
     onCreate,
     onClose,
 }: {
     pending: PendingConnectionCreate;
-    onCreate: (type: CanvasNodeType.Image | CanvasNodeType.Text | CanvasNodeType.Config | CanvasNodeType.Video | CanvasNodeType.Audio) => void;
+    candidates: readonly ConnectionCreateType[];
+    occupied: boolean;
+    onCreate: (type: ConnectionCreateType) => void;
     onClose: () => void;
 } & CanvasMenuLocation) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -106,11 +119,15 @@ export function ConnectionCreateMenu({
                 </button>
             </div>
             <div className="grid gap-1">
-                <ConnectionCreateOption compact theme={theme} icon={<List className="size-5" />} title={t("canvas.createMenu.text")} onClick={() => onCreate(CanvasNodeType.Text)} />
-                <ConnectionCreateOption compact theme={theme} icon={<ImageIcon className="size-5" />} title={t("canvas.createMenu.image")} onClick={() => onCreate(CanvasNodeType.Image)} />
-                <ConnectionCreateOption compact theme={theme} icon={<Video className="size-5" />} title={t("canvas.createMenu.video")} onClick={() => onCreate(CanvasNodeType.Video)} />
-                <ConnectionCreateOption compact theme={theme} icon={<Music2 className="size-5" />} title={t("canvas.createMenu.audio")} onClick={() => onCreate(CanvasNodeType.Audio)} />
-                <ConnectionCreateOption compact theme={theme} icon={<Settings2 className="size-5" />} title={t("canvas.createMenu.config")} onClick={() => onCreate(CanvasNodeType.Config)} />
+                {candidates.map((type) => {
+                    const { icon: Icon, label } = connectionOptions[type];
+                    return <ConnectionCreateOption compact key={type} theme={theme} icon={<Icon className="size-5" />} title={t(label)} onClick={() => onCreate(type)} />;
+                })}
+                {candidates.length === 0 && (
+                    <p role="status" className="px-2 py-1 text-sm" style={{ color: theme.node.muted }}>
+                        {t(occupied ? "canvas.createMenu.disconnectFirst" : "canvas.createMenu.noCompatibleNodes")}
+                    </p>
+                )}
             </div>
         </div>,
         document.body,

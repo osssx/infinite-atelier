@@ -393,6 +393,8 @@ export default {
             item: "元素",
         },
         createMenu: {
+            disconnectFirst: "请先断开此端口的现有连线",
+            noCompatibleNodes: "没有可连接的节点",
             fromNode: "引用该节点生成",
             close: "关闭",
             text: "文本生成",

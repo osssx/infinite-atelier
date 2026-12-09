@@ -36,6 +36,25 @@
 .bbox-layer-number, .bbox-box-number { background: var(--bbox-kind); color: var(--bbox-ink); }
 .bbox-box-number { display: grid; height: 100%; place-items: center; font-weight: 600; line-height: 1; }
 .bbox-box-outline { stroke: var(--bbox-kind); fill: color-mix(in oklab, var(--bbox-kind) 14%, transparent); }
+.bbox-box-copy {
+    box-sizing: border-box;
+    height: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    padding: .22em;
+    font-family: Arial, sans-serif;
+    line-height: 1.2;
+    white-space: pre-wrap;
+}
+.bbox-box-copy[data-over-image="true"] { line-height: 1.42; }
+.bbox-box-copy[data-over-image="true"] > span {
+    background: rgb(255 255 255 / 94%);
+    border-radius: .2em;
+    color: #111827;
+    padding: .06em .22em;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+}
 .bbox-editor .bbox-toolbar { background: var(--card); border-color: var(--border); border-radius: 10px; box-shadow: 0 1px 3px #00000005; }
 .bbox-toolbar > span, .bbox-toolbar > label { color: var(--muted-foreground); }
 .bbox-editor .bbox-viewport {

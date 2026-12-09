@@ -790,6 +790,7 @@ export function CanvasNodeBBoxLayoutDialog({
                                         if (item.hidden) return null;
                                         const boxWidth = Math.max(1, item.x2 - item.x1);
                                         const boxHeight = Math.max(1, item.y2 - item.y1);
+                                        const boxText = item.kind === "text" ? item.text : item.caption;
                                         const scale = Math.max(viewport.imageScale, 0.001);
                                         const clipId = `bbox-clip-${item.id.replace(/[^\w-]/g, "-")}`;
                                         return (
@@ -810,30 +811,19 @@ export function CanvasNodeBBoxLayoutDialog({
                                                         {index + 1}
                                                     </span>
                                                 </foreignObject>
-                                                <foreignObject x={item.x1} y={item.y1} width={boxWidth} height={boxHeight} clipPath={`url(#${clipId})`} pointerEvents="none">
+                                                {boxText ? <foreignObject x={item.x1} y={item.y1} width={boxWidth} height={boxHeight} clipPath={`url(#${clipId})`} pointerEvents="none">
                                                     <div
+                                                        className="bbox-box-copy"
+                                                        data-over-image={Boolean(referenceImage)}
                                                         style={{
-                                                            boxSizing: "border-box",
-                                                            display: "flex",
-                                                            flexDirection: "column",
-                                                            gap: `${2 / scale}px`,
-                                                            width: "100%",
-                                                            height: "100%",
-                                                            overflow: "hidden",
-                                                            padding: `${3 / scale}px`,
-                                                            color: "#111827",
-                                                            fontFamily: "Arial, sans-serif",
+                                                            fontSize: 14 / scale,
+                                                            fontWeight: item.kind === "text" ? 600 : undefined,
+                                                            color: item.kind === "text" ? "#111827" : "#334155",
                                                         }}
                                                     >
-                                                        {item.kind === "text" ? (
-                                                            <div style={{ minHeight: 0, flex: 1, overflow: "hidden", fontSize: `${14 / scale}px`, lineHeight: 1.2, fontWeight: 600, color: "#111827", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                                                                {item.text}
-                                                            </div>
-                                                        ) : (
-                                                            <div style={{ minHeight: 0, flex: 1, overflow: "hidden", fontSize: `${14 / scale}px`, lineHeight: 1.2, color: "#334155", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.caption}</div>
-                                                        )}
+                                                        <span>{boxText}</span>
                                                     </div>
-                                                </foreignObject>
+                                                </foreignObject> : null}
                                             </g>
                                         );
                                     })}

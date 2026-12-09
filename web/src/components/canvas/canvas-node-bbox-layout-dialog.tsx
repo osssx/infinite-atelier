@@ -692,7 +692,7 @@ export function CanvasNodeBBoxLayoutDialog({
                 </section>
 
                 <section className="flex min-h-0 min-w-0 flex-col lg:sticky lg:top-0 lg:h-[calc(100dvh-180px)]">
-                    <div role="toolbar" className="bbox-toolbar thin-scrollbar mb-2 flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap rounded-lg border border-black/10 p-2 text-xs dark:border-white/10 [&>*]:shrink-0" title={t("canvas.bboxEditor.panHint")}>
+                    <div role="toolbar" className="bbox-toolbar mb-2 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 whitespace-nowrap border p-2 text-xs" title={t("canvas.bboxEditor.panHint")}>
                         <input ref={imagePicker} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={event=>{
                             const file=event.target.files?.[0];
                             event.target.value="";
@@ -702,11 +702,15 @@ export function CanvasNodeBBoxLayoutDialog({
                         <Button size="small" icon={<ImagePlus size={14}/>} onClick={()=>imagePicker.current?.click()}>{t("canvas.bboxEditor.chooseReference")}</Button>
                         <Button size="small" type="primary" icon={<ScanSearch size={14}/>} loading={analyzing} disabled={!referenceImage||analyzing||importingImage} onClick={()=>void analyzeReference()}>{t("canvas.bboxEditor.analyzeReference")}</Button>
                         {analyzing?<Button size="small" onClick={()=>analysisController.current?.abort()}>{t("canvas.bboxEditor.cancelAnalysis")}</Button>:null}
-                        <Button size="small" title={t("canvas.bboxEditor.undo")} aria-label={t("canvas.bboxEditor.undo")} icon={<Undo2 size={15} />} disabled={!history.length} onClick={undo} />
-                        <Button size="small" title={t("canvas.bboxEditor.redo")} aria-label={t("canvas.bboxEditor.redo")} icon={<Redo2 size={15} />} disabled={!future.length} onClick={redo} />
-                        <Button size="small" title={t("canvas.bboxEditor.zoomOut")} aria-label={t("canvas.bboxEditor.zoomOut")} icon={<ZoomOut size={15} />} onClick={viewport.zoomOut} disabled={!viewport.canZoomOut} />
-                        <span className="text-xs tabular-nums">{Math.round(viewport.zoom * 100)}%</span>
-                        <Button size="small" title={t("canvas.bboxEditor.zoomIn")} aria-label={t("canvas.bboxEditor.zoomIn")} icon={<ZoomIn size={15} />} onClick={viewport.zoomIn} disabled={!viewport.canZoomIn} />
+                        <div className="flex shrink-0 items-center gap-1">
+                            <Button size="small" title={t("canvas.bboxEditor.undo")} aria-label={t("canvas.bboxEditor.undo")} icon={<Undo2 size={15} />} disabled={!history.length} onClick={undo} />
+                            <Button size="small" title={t("canvas.bboxEditor.redo")} aria-label={t("canvas.bboxEditor.redo")} icon={<Redo2 size={15} />} disabled={!future.length} onClick={redo} />
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                            <Button size="small" title={t("canvas.bboxEditor.zoomOut")} aria-label={t("canvas.bboxEditor.zoomOut")} icon={<ZoomOut size={15} />} onClick={viewport.zoomOut} disabled={!viewport.canZoomOut} />
+                            <span className="min-w-[4ch] text-center tabular-nums text-muted-foreground">{Math.round(viewport.zoom * 100)}%</span>
+                            <Button size="small" title={t("canvas.bboxEditor.zoomIn")} aria-label={t("canvas.bboxEditor.zoomIn")} icon={<ZoomIn size={15} />} onClick={viewport.zoomIn} disabled={!viewport.canZoomIn} />
+                        </div>
                         <Select
                             size="small"
                             disabled={preview}
@@ -719,7 +723,6 @@ export function CanvasNodeBBoxLayoutDialog({
                                 { value: "text", label: t("canvas.bboxEditor.drawText") },
                             ]}
                         />
-                        <span aria-hidden="true" className="h-4 border-l border-black/15 dark:border-white/15" />
                         <span>
                             {layout.width} × {layout.height}px
                         </span>

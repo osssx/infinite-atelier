@@ -34,7 +34,7 @@
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--bbox-kind) 14%, transparent);
 }
 .bbox-layer-number { background: color-mix(in srgb, var(--bbox-kind) 13%, var(--card)); color: color-mix(in srgb, var(--bbox-kind) 75%, var(--foreground)); }
-.bbox-editor .bbox-toolbar { background: var(--card); border-color: var(--border); border-radius: 10px; box-shadow: 0 1px 3px #00000005; scrollbar-width: thin; }
+.bbox-editor .bbox-toolbar { background: var(--card); border-color: var(--border); border-radius: 10px; box-shadow: 0 1px 3px #00000005; }
 .bbox-toolbar > span, .bbox-toolbar > label { color: var(--muted-foreground); }
 .bbox-editor .bbox-viewport {
     border-color: var(--border);

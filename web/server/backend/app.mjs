@@ -1,3 +1,4 @@
+import {bboxAnalysisPrompt,parseBboxAnalysisAnswer,readBboxAnalysisImage} from "./bbox-layout-analysis.mjs";
 import {planAssistantCanvasStep} from "./assistant-task-canvas-executor.mjs";
 import {bindAssistantStoryRevisionDraft,resolveAssistantStoryRevisionTargets} from "./assistant-story-event-review.mjs";
 import {inspectVideoPromptSources,parseVideoPromptCandidates} from "./drama-video-prompt-candidates.mjs";
@@ -1193,6 +1194,40 @@ export function buildApp({db,authorize,sessionAuth,autoLocalSession=false,blobSt
  });
  registerAssistantTaskRoutes(app,db,{skillRegistry,blobStore,onTaskSkillSettled});
  registerShotGroupRoutes(app,{shotBatches});
+ app.post("/api/v1/projects/:id/bbox-layout/analyze",{
+  bodyLimit:6*1024*1024,
+  schema:{params:canvasParams,body:{type:"object",additionalProperties:false,
+   required:["channelId","provider","model","image","width","height"],
+   properties:{channelId:idSchema,provider:{enum:["openai","openai_compatible","google_gemini"]},
+    baseUrl:{type:"string",maxLength:1024},model:{type:"string",minLength:1,maxLength:128},
+    image:{type:"string",maxLength:5_592_436},width:{type:"integer",minimum:1,maximum:32768},
+    height:{type:"integer",minimum:1,maximum:32768}}}}
+ },async(req,reply)=>{
+  getProject(db,req.params.id);
+  if(!assistantChat)return reply.code(503).send({code:"assistant_unavailable"});
+  const {channelId,provider,baseUrl,model,image,width,height}=req.body;
+  const source=readBboxAnalysisImage(image);
+  if(!source)return reply.code(422).send({code:"bbox_image_invalid"});
+  const controller=new AbortController();
+  const abort=()=>controller.abort();
+  const close=()=>{if(!reply.raw.writableEnded)abort();};
+  req.raw.once("aborted",abort);
+  reply.raw.once("close",close);
+  try{
+   const result=await assistantChat({channelId,provider,baseUrl,model,canvasActions:false,
+    plainCanvasChat:true,durableRequest:true,signal:controller.signal,visualImages:[source],
+    messages:[{role:"user",content:bboxAnalysisPrompt(width,height)}]});
+   const layout=parseBboxAnalysisAnswer(result.answer);
+   if(!layout)return reply.code(502).send({code:"bbox_model_result_invalid"});
+   return reply.header("Cache-Control","no-store").send(layout);
+  }catch(error){
+   if(controller.signal.aborted)return;
+   return reply.code(Number(error?.statusCode)||502).send({code:error?.code??"bbox_analysis_failed"});
+  }finally{
+   req.raw.off("aborted",abort);
+   reply.raw.off("close",close);
+  }
+ });
    app.post("/api/v1/projects/:id/assistant/chat",{schema:{params:canvasParams,body:{type:"object",
      required:["channelId","provider","model","messages"],additionalProperties:false,properties:{
        channelId:idSchema,turnId:idSchema,chatSessionId:idSchema,conversationRequestId:idSchema,

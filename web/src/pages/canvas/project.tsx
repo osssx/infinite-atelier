@@ -36,6 +36,8 @@ import { awaitAssetStorePersistence, useAssetStore } from "@/stores/use-asset-st
 import { useThemeStore } from "@/stores/use-theme-store";
 import { cullConnections, worldViewRect } from "@/lib/canvas/canvas-connection-culling";
 import {resolveCanvasImage,resolveCanvasImageMask} from "@/lib/canvas/canvas-image-mask";
+import {imageToDataUrl} from "@/services/image-storage";
+import {analyzeImageForBbox,prepareBboxAnalysisImage} from "@/features/backend-sync/bbox-layout-analysis";
 import { reuseCanvasVisibleList } from "@/lib/canvas/canvas-visible-list";
 import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "@/lib/canvas/canvas-image-data";
 import { fitNodeSize, nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
@@ -505,6 +507,7 @@ function AtelierCanvasPage() {
     const [bboxInitialDimensions,setBboxInitialDimensions]=useState<ComfyMediaDimensions|undefined>();
     const bboxOpenRequest=useRef(0);
     const [bboxLayoutNodeId, setBboxLayoutNodeId] = useState<string | null>(null);
+    const [bboxSourceImage,setBboxSourceImage]=useState<{dataUrl:string;width:number;height:number}|undefined>();
     const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
     const [upscaleNodeId, setUpscaleNodeId] = useState<string | null>(null);
     const [superResolveNodeId, setSuperResolveNodeId] = useState<string | null>(null);
@@ -3006,11 +3009,26 @@ function AtelierCanvasPage() {
         if(request!==bboxOpenRequest.current)return;
         const current=nodesRef.current.find(item=>item.id===node.id);
         if(!current||current.type!==CanvasNodeType.Image)return;
+        const resolved=resolveCanvasImage(current);
+        let sourceImage:typeof bboxSourceImage;
+        try {
+            if (resolved?.content || resolved?.storageKey) {
+                const dataUrl = await imageToDataUrl({storageKey:resolved.storageKey,dataUrl:resolved.content});
+                if (dataUrl) sourceImage = await prepareBboxAnalysisImage(dataUrl);
+                else throw Error("bbox_image_invalid");
+            } else if (!resolved && current.metadata?.images?.length) {
+                message.warning(t("canvas.bboxEditor.primaryImageRequired"));
+            }
+        } catch {
+            if (request === bboxOpenRequest.current) message.warning(t("canvas.bboxEditor.referenceReadFailed"));
+        }
+        if (request !== bboxOpenRequest.current || !nodesRef.current.some(item => item.id === node.id && item.type === CanvasNodeType.Image)) return;
+        setBboxSourceImage(sourceImage);
         setBboxInitialDimensions(dimensions);
         setBboxLayoutNodeId(node.id);
-    },[effectiveConfig.comfyWorkflowDefaults]);
+    },[effectiveConfig.comfyWorkflowDefaults,message,t]);
 
-    const applyBboxLayout = useCallback((nodeId: string, layout: BBoxLayout, _promptJson: string, width: number, height: number) => {
+    const applyBboxLayout = useCallback((nodeId: string, layout: BBoxLayout, _promptJson: string, width: number, height: number, replacePrompt: boolean) => {
         const latest = nodesRef.current.find((item) => item.id === nodeId);
         const issue = validateBboxLayout(layout);
         if (!latest) { message.warning(t("canvas.bboxEditor.targetRemoved")); setBboxLayoutNodeId(null); return; }
@@ -3021,7 +3039,7 @@ function AtelierCanvasPage() {
         }
         if (layout.width !== width || layout.height !== height || !isSupportedBboxGenerationSize(width, height)) { message.warning(t("canvas.bboxEditor.supportedSizeRequired")); return; }
         const compiled = bboxLayoutToModelJson(layout);
-        const graph = applyBboxLayoutToGraph({ nodes: nodesRef.current, connections: connectionsRef.current, nodeId, layout, promptJson: compiled, makeTextNode: () => createCanvasNode(CanvasNodeType.Text, { x: 0, y: 0 }, { content: compiled, status: "success" }), makeConnectionId: nanoid });
+        const graph = applyBboxLayoutToGraph({ nodes: nodesRef.current, connections: connectionsRef.current, nodeId, layout, promptJson: compiled, replacePrompt, makeTextNode: () => createCanvasNode(CanvasNodeType.Text, { x: 0, y: 0 }, { content: compiled, status: "success" }), makeConnectionId: nanoid });
         if (!graph) { message.warning(t("canvas.bboxEditor.targetChanged")); setBboxLayoutNodeId(null); return; }
         setNodes(graph.nodes);
         setConnections(graph.connections);
@@ -5133,7 +5151,7 @@ function AtelierCanvasPage() {
                     <CanvasNodeMaskEditDialog dataUrl={maskEditSourceRef.current.content||canvasCasUrl(maskEditSourceRef.current.storageKey)||""} open={Boolean(maskEditNode)} onClose={() => setMaskEditNodeId(null)} onConfirm={(payload) => void maskEditImageNode(maskEditNode!, payload)} onSaveMask={(data)=>void saveImageNodeMask(maskEditNode,data).catch(error=>message.error(error instanceof Error?error.message:String(error)))} onClearMask={()=>clearImageNodeMask(maskEditNode)} hasSavedMask={Boolean(editedMask)} initialMaskDataUrl={(()=>{const key=editedMask?.mask.storageKey;return key?canvasCasUrl(key)??undefined:undefined})()}/>
                 ) : null}
 
-                {bboxLayoutNode ? <CanvasNodeBBoxLayoutDialog open initialDimensions={bboxInitialDimensions} initialLayout={bboxLayoutNode.metadata?.bboxLayout} initialPrompt={bboxLayoutNode.metadata?.composerContent ?? bboxLayoutNode.metadata?.prompt} initialSize={bboxSizeForNode(bboxLayoutNode,buildGenerationConfig(effectiveConfig, bboxLayoutNode, "image").size)} onClose={() => setBboxLayoutNodeId(null)} onApply={(layout, promptJson, width, height) => applyBboxLayout(bboxLayoutNode.id, layout, promptJson, width, height)} /> : null}
+                {bboxLayoutNode ? <CanvasNodeBBoxLayoutDialog key={projectId+":"+bboxLayoutNode.id} open targetId={bboxLayoutNode.id} initialImage={bboxSourceImage} initialDimensions={bboxInitialDimensions} initialLayout={bboxLayoutNode.metadata?.bboxLayout} initialPrompt={bboxLayoutNode.metadata?.composerContent ?? bboxLayoutNode.metadata?.prompt} initialSize={bboxSizeForNode(bboxLayoutNode,buildGenerationConfig(effectiveConfig, bboxLayoutNode, "image").size)} onClose={() => {bboxOpenRequest.current++;setBboxLayoutNodeId(null)}} onAnalyze={(image,signal)=>analyzeImageForBbox(effectiveConfig,projectId,image,signal)} onApply={(layout, promptJson, width, height, replacePrompt) => applyBboxLayout(bboxLayoutNode.id, layout, promptJson, width, height, replacePrompt)} /> : null}
 
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} onClose={() => setSplitNodeId(null)} onConfirm={(params) => void splitImageNode(splitNode!, params)} /> : null}
 

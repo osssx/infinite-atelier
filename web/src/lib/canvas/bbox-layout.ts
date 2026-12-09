@@ -6,6 +6,7 @@ export type BBoxKind = "object" | "character" | "text";
 export type BBoxItem = { id: string; kind: BBoxKind; caption: string; text?: string; tags?: string[]; palette?: string[]; x1: number; y1: number; x2: number; y2: number; locked?: boolean; hidden?: boolean };
 export type BBoxSummary = { caption: string; meta?: string[]; canvas?: "single" | "multi_panel" | "collage"; palette?: string[] };
 export type BBoxLayout = { version: 1; width: number; height: number; summary: BBoxSummary; items: BBoxItem[] };
+export type BBoxPromptSerializer = (layout: BBoxLayout) => string;
 
 export function validBboxSize(width: number, height: number) {
     return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 && width % 8 === 0 && height % 8 === 0;
@@ -192,6 +193,8 @@ export function bboxLayoutToModelJson(layout: BBoxLayout): string {
     return JSON.stringify({ summary: layout.summary, items, bbox_coord_space: "abs_centralized", bbox_format: "yxyx" }, null, 2);
 }
 
+export const bboxPromptSerializers = { moss: bboxLayoutToModelJson } satisfies Record<string, BBoxPromptSerializer>;
+
 export function parseBboxImport(value: unknown, width: number, height: number): BBoxLayout {
     const data = typeof value === "string" ? JSON.parse(value) : value;
     if (!data || typeof data !== "object") throw new Error("Expected a JSON object.");
@@ -306,6 +309,7 @@ export function applyBboxLayoutToGraph(args: {
     nodeId: string;
     layout: BBoxLayout;
     promptJson: string;
+    replacePrompt?: boolean;
     makeTextNode: () => CanvasNodeData;
     makeConnectionId: () => string;
 }): { nodes: CanvasNodeData[]; connections: CanvasConnection[]; selectedNodeId: string | null } | null {
@@ -316,11 +320,11 @@ export function applyBboxLayoutToGraph(args: {
         node.id === args.nodeId
             ? {
                   ...node,
-                  metadata: { ...node.metadata, bboxLayout: args.layout, size: `${args.layout.width}x${args.layout.height}`, ...(effectivePrompt ? {} : { composerContent: args.promptJson, prompt: args.promptJson }) },
+                  metadata: { ...node.metadata, bboxLayout: args.layout, size: `${args.layout.width}x${args.layout.height}`, ...(args.replacePrompt || !effectivePrompt ? { composerContent: args.promptJson, prompt: args.promptJson } : {}) },
               }
             : node,
     );
-    if (!effectivePrompt) return { nodes, connections: [...args.connections], selectedNodeId: null };
+    if (args.replacePrompt || !effectivePrompt) return { nodes, connections: [...args.connections], selectedNodeId: null };
     const textNode = args.makeTextNode();
     let centerX = target.position.x + target.width + textNode.width / 2 + 72;
     let centerY = target.position.y + textNode.height / 2;

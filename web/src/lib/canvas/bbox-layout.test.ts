@@ -274,6 +274,16 @@ describe("BBox layout model and geometry", () => {
 
 describe("BBox graph apply", () => {
     const makeText = (id: string): CanvasNodeData => ({ id, type: CanvasNodeType.Text, title: "Text", position: { x: 0, y: 0 }, width: 420, height: 280, metadata: { content: "compiled" } });
+    it("replaces both prompt fields after applying an analyzed draft without adding nodes", () => {
+        const source = imageNode({ composerContent: "original", prompt: "original", content: "source image" });
+        const draft = layout();
+        const compiled = bboxLayoutToModelJson(draft);
+        const graph = applyBboxLayoutToGraph({ nodes: [source], connections: [], nodeId: "image", layout: draft,
+            promptJson: compiled, replacePrompt: true, makeTextNode: () => makeText("new"), makeConnectionId: () => "edge" })!;
+        expect(graph.nodes).toHaveLength(1);
+        expect(graph.connections).toEqual([]);
+        expect(graph.nodes[0].metadata).toMatchObject({ bboxLayout: draft, size: "1536x1024", prompt: compiled, composerContent: compiled, content: "source image" });
+    });
     it("writes size and both prompt fields without adding text when the effective prompt is empty", () => {
         const graph = applyBboxLayoutToGraph({ nodes: [imageNode()], connections: [], nodeId: "image", layout: layout(), promptJson: "compiled", makeTextNode: () => makeText("new"), makeConnectionId: () => "edge" });
         expect(graph?.selectedNodeId).toBeNull();

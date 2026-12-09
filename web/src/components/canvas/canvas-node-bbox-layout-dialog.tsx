@@ -3,14 +3,15 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEven
 import { createPortal } from "react-dom";
 import { App, Button, Input, InputNumber, Modal, Select, Switch, Tooltip } from "antd";
 import {resolutionFromMegapixels} from "@/features/comfy-workflow/comfy-media-dimensions";
-import { Box, UserRound, Type, Download, Upload, ClipboardCopy, Layers3, SlidersHorizontal, AlignCenterHorizontal, AlignCenterVertical, ArrowDown, ArrowUp, Copy, Eye, EyeOff, Lock, LockOpen, Redo2, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { Box, UserRound, Type, Download, Upload, ClipboardCopy, Layers3, SlidersHorizontal, AlignCenterHorizontal, AlignCenterVertical, ArrowDown, ArrowUp, Copy, Eye, EyeOff, ImagePlus, Lock, LockOpen, Redo2, ScanSearch, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { prepareBboxAnalysisImage, type BBoxAnalysisResult } from "@/features/backend-sync/bbox-layout-analysis";
 
 import { IMAGE_SIZE_PRESETS } from "@/lib/canvas/image-size-presets";
 import { useImageEditorViewport } from "@/components/canvas/use-image-editor-viewport";
 import {
     alignBboxItems,
-    bboxLayoutToModelJson,
+    bboxPromptSerializers,
     clampBboxItem,
     drawBboxItem,
     duplicateBboxSelection,
@@ -40,6 +41,9 @@ const presets = IMAGE_SIZE_PRESETS;
 
 export function CanvasNodeBBoxLayoutDialog({
     open,
+    initialImage,
+    targetId,
+    onAnalyze,
     initialLayout,
     initialPrompt,
     initialSize,
@@ -48,19 +52,22 @@ export function CanvasNodeBBoxLayoutDialog({
     onApply,
 }: {
     open: boolean;
+    initialImage?: {dataUrl:string;width:number;height:number};
+    targetId:string;
+    onAnalyze: (image:{dataUrl:string;width:number;height:number},signal:AbortSignal)=>Promise<BBoxAnalysisResult>;
     initialLayout?: BBoxLayout;
     initialPrompt?: string;
     initialSize: string;
     initialDimensions?: {width:number;height:number;megapixels?:number;multiple?:number;aspectRatio?:string};
     onClose: () => void;
-    onApply: (layout: BBoxLayout, promptJson: string, width: number, height: number) => void;
+    onApply: (layout: BBoxLayout, promptJson: string, width: number, height: number, replacePrompt: boolean) => void;
 }) {
     const { t } = useTranslation();
     const { message, modal } = App.useApp();
     const getInitialLayout = () => {
         const fit=(layout:BBoxLayout)=>initialDimensions
             ?resizeBboxLayout(layout,initialDimensions.width,initialDimensions.height):syncBboxLayoutAspect(layout,initialSize);
-        if (initialLayout) return fit(initialLayout);
+        if (initialLayout) return initialLayout;
         if (initialPrompt) {
             try {
                 return fit(parseBboxImport(initialPrompt, ...initialBboxSize(initialSize)));
@@ -91,9 +98,18 @@ export function CanvasNodeBBoxLayoutDialog({
     const [editingItemId, setEditingItemId] = useState<string | null>(null);
     const [editingDraft, setEditingDraft] = useState<{ caption: string; text: string }>({ caption: "", text: "" });
     const [editingPosition, setEditingPosition] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+    const [referenceImage,setReferenceImage]=useState(initialImage);
+    const [analyzing,setAnalyzing]=useState(false);
+    const activeTarget=useRef(targetId);
+    const analysisController=useRef<AbortController|null>(null);
+    const imagePicker=useRef<HTMLInputElement>(null);
+    const referenceSelection=useRef(0);
+    const analyzedLayouts=useRef(new WeakMap<BBoxLayout, number[]>());
+    const latestLayout=useRef(layout);
+    latestLayout.current=layout;
     const viewport = useImageEditorViewport({ width: layout.width, height: layout.height }, open);
     const selectedItem = layout.items.find((item) => item.id === selected.at(-1));
-    const json = useMemo(() => bboxLayoutToModelJson(layout), [layout]);
+    const json = useMemo(() => bboxPromptSerializers.moss(layout), [layout]);
     const canApplySize = isSupportedBboxGenerationSize(layout.width, layout.height);
     const localizedError = (issue: string) =>
         issue.startsWith("Global caption")
@@ -110,8 +126,11 @@ export function CanvasNodeBBoxLayoutDialog({
         if (!open) return;
         const initial=getInitialLayout();
         setLayout(initial);
-        pixelRatio.current=initialDimensions?.aspectRatio?.split(":").map(Number)??[initial.width,initial.height];
-        setMegapixels(initialDimensions?.megapixels??initial.width*initial.height/(1024*1024));
+        pixelRatio.current=initialLayout ? [initial.width,initial.height] : initialDimensions?.aspectRatio?.split(":").map(Number)??[initial.width,initial.height];
+        if (initialLayout && initialPrompt?.trim()===bboxPromptSerializers.moss(initialLayout)) {
+            analyzedLayouts.current.set(initial,pixelRatio.current);
+        }
+        setMegapixels((initialLayout ? undefined : initialDimensions?.megapixels)??initial.width*initial.height/(1024*1024));
         setPixelMultiple(initialDimensions?.multiple??16);
         setSelected([]);
         setError("");
@@ -120,8 +139,40 @@ export function CanvasNodeBBoxLayoutDialog({
         setPreview(false);
         setDrawKind(initial.items.length===0?"object":null);
     }, [open, initialLayout, initialPrompt, initialSize, initialDimensions]);
+    useEffect(()=>{activeTarget.current=targetId;analysisController.current?.abort();setAnalyzing(false);setReferenceImage(initialImage)},[initialImage,targetId]);
+    useEffect(()=>()=>{analysisController.current?.abort();referenceSelection.current++;},[]);
+    const analyzeReference=async()=>{
+        if(!referenceImage||analysisController.current)return;
+        const controller=new AbortController();
+        analysisController.current=controller;
+        setAnalyzing(true);
+        const target=activeTarget.current;
+        const sourceVersion=++referenceSelection.current;
+        try{const result=await onAnalyze(referenceImage,controller.signal);if(controller.signal.aborted||activeTarget.current!==target)return;
+            const ratio=[referenceImage.width,referenceImage.height];
+            const {width,height}=resolutionFromMegapixels(ratio[0],ratio[1],megapixels,pixelMultiple);
+            const next:BBoxLayout={version:1,width,height,summary:{caption:result.caption},items:result.items.map(item=>({id:crypto.randomUUID(),kind:item.kind,caption:item.caption,...(item.kind==="text"?{text:item.text??""}:{}),x1:item.bbox[0]*width/1000,y1:item.bbox[1]*height/1000,x2:item.bbox[2]*width/1000,y2:item.bbox[3]*height/1000}))};
+            const replaceDraft=()=>{
+                if(controller.signal.aborted||referenceSelection.current!==sourceVersion||latestLayout.current!==layout)return;
+                analyzedLayouts.current.set(next,ratio);
+                commit(next);
+                setSelected([]);
+                setDrawKind(null);
+                setEditingItemId(null);
+                pixelRatio.current=ratio;
+            };
+            if (latestLayout.current!==layout) {
+                message.warning(t("canvas.bboxEditor.draftChanged"));
+            } else if(layout.items.length||layout.summary.caption.trim()) {
+                modal.confirm({title:t("canvas.bboxEditor.replaceDraftTitle"),content:t("canvas.bboxEditor.replaceDraftBody"),onOk:replaceDraft});
+            } else replaceDraft();
+        }catch(error){if(!controller.signal.aborted)message.error(t("canvas.bboxEditor.analysisFailed")+" "+(error instanceof Error?error.message:""));}
+        finally{if(analysisController.current===controller){analysisController.current=null;setAnalyzing(false);}}
+    };
 
     const commit = (next: BBoxLayout) => {
+        const ratio=analyzedLayouts.current.get(layout);
+        if(ratio&&!analyzedLayouts.current.has(next))analyzedLayouts.current.set(next,ratio);
         setHistory((past) => [...past.slice(-49), layout]);
         setFuture([]);
         setLayout(next);
@@ -130,12 +181,15 @@ export function CanvasNodeBBoxLayoutDialog({
     const undo = () => {
         if (!history.length) return;
         setFuture((redo) => [layout, ...redo]);
-        setLayout(history.at(-1)!);
+        const previous=history.at(-1)!;
+        pixelRatio.current=analyzedLayouts.current.get(previous)??[previous.width,previous.height];
+        setLayout(previous);
         setHistory(history.slice(0, -1));
     };
     const redo = () => {
         if (!future.length) return;
         setHistory((past) => [...past, layout]);
+        pixelRatio.current=analyzedLayouts.current.get(future[0])??[future[0].width,future[0].height];
         setLayout(future[0]);
         setFuture(future.slice(1));
     };
@@ -340,6 +394,8 @@ export function CanvasNodeBBoxLayoutDialog({
         }
         const changed = JSON.stringify(g.original.items) !== JSON.stringify(layout.items);
         if (changed) {
+            const ratio=analyzedLayouts.current.get(g.original);
+            if(ratio)analyzedLayouts.current.set(layout,ratio);
             setHistory((past) => [...past.slice(-49), g.original]);
             setFuture([]);
         }
@@ -400,7 +456,11 @@ export function CanvasNodeBBoxLayoutDialog({
             setError(t("canvas.bboxEditor.supportedSizeError"));
             return;
         }
-        onApply(layout, json, layout.width, layout.height);
+        const replacePrompt=analyzedLayouts.current.has(layout);
+        const applyLayout=()=>onApply(layout,json,layout.width,layout.height,replacePrompt);
+        if(replacePrompt&&initialPrompt?.trim()&&initialPrompt.trim()!==json) {
+            modal.confirm({title:t("canvas.bboxEditor.replacePromptTitle"),content:t("canvas.bboxEditor.replacePromptBody"),onOk:applyLayout});
+        } else applyLayout();
     };
 
     return (
@@ -604,6 +664,23 @@ export function CanvasNodeBBoxLayoutDialog({
 
                 <section className="flex min-h-0 min-w-0 flex-col lg:sticky lg:top-0 lg:h-[calc(100dvh-180px)]">
                     <div role="toolbar" className="bbox-toolbar thin-scrollbar mb-2 flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap rounded-lg border border-black/10 p-2 text-xs dark:border-white/10 [&>*]:shrink-0" title={t("canvas.bboxEditor.panHint")}>
+                        <input ref={imagePicker} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={async event=>{
+                            const file=event.target.files?.[0];
+                            event.target.value="";
+                            if(!file)return;
+                            const selection=++referenceSelection.current;
+                            analysisController.current?.abort();
+                            setReferenceImage(undefined);
+                            try {
+                                const image=await prepareBboxAnalysisImage(file);
+                                if(selection===referenceSelection.current)setReferenceImage(image);
+                            } catch {
+                                if(selection===referenceSelection.current)message.error(t("canvas.bboxEditor.referenceReadFailed"));
+                            }
+                        }} />
+                        <Button size="small" icon={<ImagePlus size={14}/>} onClick={()=>imagePicker.current?.click()}>{t("canvas.bboxEditor.chooseReference")}</Button>
+                        <Button size="small" type="primary" icon={<ScanSearch size={14}/>} loading={analyzing} disabled={!referenceImage||analyzing} onClick={()=>void analyzeReference()}>{t("canvas.bboxEditor.analyzeReference")}</Button>
+                        {analyzing?<Button size="small" onClick={()=>analysisController.current?.abort()}>{t("canvas.bboxEditor.cancelAnalysis")}</Button>:null}
                         <Button size="small" title={t("canvas.bboxEditor.undo")} aria-label={t("canvas.bboxEditor.undo")} icon={<Undo2 size={15} />} disabled={!history.length} onClick={undo} />
                         <Button size="small" title={t("canvas.bboxEditor.redo")} aria-label={t("canvas.bboxEditor.redo")} icon={<Redo2 size={15} />} disabled={!future.length} onClick={redo} />
                         <Button size="small" title={t("canvas.bboxEditor.zoomOut")} aria-label={t("canvas.bboxEditor.zoomOut")} icon={<ZoomOut size={15} />} onClick={viewport.zoomOut} disabled={!viewport.canZoomOut} />
@@ -651,6 +728,7 @@ export function CanvasNodeBBoxLayoutDialog({
                     >
                         <div className="relative" style={viewport.contentStyle}>
                             <div ref={viewport.stageRef} className="absolute overflow-visible rounded bg-white shadow-sm" style={viewport.stageStyle}>
+                                {referenceImage?<img src={referenceImage.dataUrl} alt="" draggable={false} className="pointer-events-none absolute inset-0 size-full rounded object-fill" />:null}
                                 <svg
                                     tabIndex={0}
                                     aria-label={t("canvas.bboxEditor.canvasItems")}
@@ -848,6 +926,7 @@ export function CanvasNodeBBoxLayoutDialog({
                             </label>
                         </div>
                         <p className="text-xs opacity-65">{t("canvas.bboxEditor.sizeLimit")}</p>
+                        {initialDimensions&&(initialDimensions.width!==layout.width||initialDimensions.height!==layout.height)?<p className="text-xs text-amber-700 dark:text-amber-300">{t("canvas.bboxEditor.workflowSizeMismatch",initialDimensions)}</p>:null}
                         <label className="block text-xs">
                             {t("canvas.bboxEditor.globalCaption")}
                             <Input.TextArea data-bbox-global-caption rows={2} value={layout.summary.caption} onChange={(event) => commit({ ...layout, summary: { ...layout.summary, caption: event.target.value } })} />

@@ -506,6 +506,7 @@ export default {
         bboxEditor: {
             draftChanged: "The draft changed during analysis. Run image analysis again.",
             chooseReference: "Choose image",
+            importNodeReference: "Import image from node",
             analyzeReference: "Analyze image",
             referenceReadFailed: "Could not read the reference image. Choose another image.",
             analysisFailed: "Image analysis failed. Check the canvas text model and try again.",

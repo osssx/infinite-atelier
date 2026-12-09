@@ -506,6 +506,7 @@ export default {
         bboxEditor: {
             draftChanged: "识别期间布局已修改，请重新反推。",
             chooseReference: "选择图片",
+            importNodeReference: "从当前节点导入图片",
             analyzeReference: "从图片反推",
             referenceReadFailed: "无法读取参考图，请重新选图。",
             analysisFailed: "图像识别失败，请检查画布文本模型并重试。",

@@ -5,7 +5,7 @@ import { App, Button, Input, InputNumber, Modal, Select, Switch, Tooltip } from 
 import {resolutionFromMegapixels} from "@/features/comfy-workflow/comfy-media-dimensions";
 import { Box, UserRound, Type, Download, Upload, ClipboardCopy, Layers3, SlidersHorizontal, AlignCenterHorizontal, AlignCenterVertical, ArrowDown, ArrowUp, Copy, Eye, EyeOff, ImagePlus, Lock, LockOpen, Redo2, ScanSearch, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { prepareBboxAnalysisImage, type BBoxAnalysisResult } from "@/features/backend-sync/bbox-layout-analysis";
+import { prepareBboxAnalysisImage, type BBoxAnalysisResult, type BBoxAnalysisSource } from "@/features/backend-sync/bbox-layout-analysis";
 
 import { IMAGE_SIZE_PRESETS } from "@/lib/canvas/image-size-presets";
 import { useImageEditorViewport } from "@/components/canvas/use-image-editor-viewport";
@@ -41,7 +41,7 @@ const presets = IMAGE_SIZE_PRESETS;
 
 export function CanvasNodeBBoxLayoutDialog({
     open,
-    initialImage,
+    onImportNodeImage,
     targetId,
     onAnalyze,
     initialLayout,
@@ -52,7 +52,7 @@ export function CanvasNodeBBoxLayoutDialog({
     onApply,
 }: {
     open: boolean;
-    initialImage?: {dataUrl:string;width:number;height:number};
+    onImportNodeImage?: () => Promise<BBoxAnalysisSource>;
     targetId:string;
     onAnalyze: (image:{dataUrl:string;width:number;height:number},signal:AbortSignal)=>Promise<BBoxAnalysisResult>;
     initialLayout?: BBoxLayout;
@@ -98,7 +98,8 @@ export function CanvasNodeBBoxLayoutDialog({
     const [editingItemId, setEditingItemId] = useState<string | null>(null);
     const [editingDraft, setEditingDraft] = useState<{ caption: string; text: string }>({ caption: "", text: "" });
     const [editingPosition, setEditingPosition] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
-    const [referenceImage,setReferenceImage]=useState(initialImage);
+    const [referenceImage,setReferenceImage]=useState<BBoxAnalysisSource>();
+    const [importingImage,setImportingImage]=useState(false);
     const [analyzing,setAnalyzing]=useState(false);
     const activeTarget=useRef(targetId);
     const analysisController=useRef<AbortController|null>(null);
@@ -107,6 +108,8 @@ export function CanvasNodeBBoxLayoutDialog({
     const analyzedLayouts=useRef(new WeakMap<BBoxLayout, number[]>());
     const latestLayout=useRef(layout);
     latestLayout.current=layout;
+    const resolutionSettings=useRef({megapixels,pixelMultiple});
+    resolutionSettings.current={megapixels,pixelMultiple};
     const viewport = useImageEditorViewport({ width: layout.width, height: layout.height }, open);
     const selectedItem = layout.items.find((item) => item.id === selected.at(-1));
     const json = useMemo(() => bboxPromptSerializers.moss(layout), [layout]);
@@ -139,7 +142,7 @@ export function CanvasNodeBBoxLayoutDialog({
         setPreview(false);
         setDrawKind(initial.items.length===0?"object":null);
     }, [open, initialLayout, initialPrompt, initialSize, initialDimensions]);
-    useEffect(()=>{activeTarget.current=targetId;analysisController.current?.abort();setAnalyzing(false);setReferenceImage(initialImage)},[initialImage,targetId]);
+    useEffect(()=>{activeTarget.current=targetId;analysisController.current?.abort();setAnalyzing(false);setReferenceImage(undefined)},[targetId]);
     useEffect(()=>()=>{analysisController.current?.abort();referenceSelection.current++;},[]);
     const analyzeReference=async()=>{
         if(!referenceImage||analysisController.current)return;
@@ -170,13 +173,39 @@ export function CanvasNodeBBoxLayoutDialog({
         finally{if(analysisController.current===controller){analysisController.current=null;setAnalyzing(false);}}
     };
 
-    const commit = (next: BBoxLayout) => {
-        const ratio=analyzedLayouts.current.get(layout);
+    const commit = (next: BBoxLayout, previous = layout) => {
+        const ratio=analyzedLayouts.current.get(previous);
         if(ratio&&!analyzedLayouts.current.has(next))analyzedLayouts.current.set(next,ratio);
-        setHistory((past) => [...past.slice(-49), layout]);
+        setHistory((past) => [...past.slice(-49), previous]);
         setFuture([]);
         setLayout(next);
         setError("");
+    };
+    const importReference = async (load: () => Promise<BBoxAnalysisSource>) => {
+        const selection=++referenceSelection.current;
+        analysisController.current?.abort();
+        setImportingImage(true);
+        try {
+            const image=await load();
+            if(selection!==referenceSelection.current)return;
+            const {megapixels,pixelMultiple}=resolutionSettings.current;
+            const {width,height}=resolutionFromMegapixels(image.width,image.height,megapixels,pixelMultiple);
+            const previous=latestLayout.current;
+            pixelRatio.current=[image.width,image.height];
+            if(previous.width!==width||previous.height!==height) {
+                const next=resizeBboxLayout(previous,width,height);
+                if(analyzedLayouts.current.has(previous))analyzedLayouts.current.set(next,pixelRatio.current);
+                commit(next,previous);
+            }
+            setReferenceImage(image);
+        } catch(cause) {
+            if(selection===referenceSelection.current) {
+                const missingPrimary=t("canvas.bboxEditor.primaryImageRequired");
+                message.error(cause instanceof Error&&cause.message===missingPrimary?missingPrimary:t("canvas.bboxEditor.referenceReadFailed"));
+            }
+        } finally {
+            if(selection===referenceSelection.current)setImportingImage(false);
+        }
     };
     const undo = () => {
         if (!history.length) return;
@@ -664,22 +693,14 @@ export function CanvasNodeBBoxLayoutDialog({
 
                 <section className="flex min-h-0 min-w-0 flex-col lg:sticky lg:top-0 lg:h-[calc(100dvh-180px)]">
                     <div role="toolbar" className="bbox-toolbar thin-scrollbar mb-2 flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap rounded-lg border border-black/10 p-2 text-xs dark:border-white/10 [&>*]:shrink-0" title={t("canvas.bboxEditor.panHint")}>
-                        <input ref={imagePicker} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={async event=>{
+                        <input ref={imagePicker} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={event=>{
                             const file=event.target.files?.[0];
                             event.target.value="";
-                            if(!file)return;
-                            const selection=++referenceSelection.current;
-                            analysisController.current?.abort();
-                            setReferenceImage(undefined);
-                            try {
-                                const image=await prepareBboxAnalysisImage(file);
-                                if(selection===referenceSelection.current)setReferenceImage(image);
-                            } catch {
-                                if(selection===referenceSelection.current)message.error(t("canvas.bboxEditor.referenceReadFailed"));
-                            }
+                            if(file)void importReference(()=>prepareBboxAnalysisImage(file));
                         }} />
+                        {onImportNodeImage?<Button size="small" icon={<ImagePlus size={14}/>} loading={importingImage} onClick={()=>void importReference(onImportNodeImage)}>{t("canvas.bboxEditor.importNodeReference")}</Button>:null}
                         <Button size="small" icon={<ImagePlus size={14}/>} onClick={()=>imagePicker.current?.click()}>{t("canvas.bboxEditor.chooseReference")}</Button>
-                        <Button size="small" type="primary" icon={<ScanSearch size={14}/>} loading={analyzing} disabled={!referenceImage||analyzing} onClick={()=>void analyzeReference()}>{t("canvas.bboxEditor.analyzeReference")}</Button>
+                        <Button size="small" type="primary" icon={<ScanSearch size={14}/>} loading={analyzing} disabled={!referenceImage||analyzing||importingImage} onClick={()=>void analyzeReference()}>{t("canvas.bboxEditor.analyzeReference")}</Button>
                         {analyzing?<Button size="small" onClick={()=>analysisController.current?.abort()}>{t("canvas.bboxEditor.cancelAnalysis")}</Button>:null}
                         <Button size="small" title={t("canvas.bboxEditor.undo")} aria-label={t("canvas.bboxEditor.undo")} icon={<Undo2 size={15} />} disabled={!history.length} onClick={undo} />
                         <Button size="small" title={t("canvas.bboxEditor.redo")} aria-label={t("canvas.bboxEditor.redo")} icon={<Redo2 size={15} />} disabled={!future.length} onClick={redo} />

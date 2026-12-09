@@ -18,7 +18,6 @@
 .bbox-section-title > svg { color: var(--muted-foreground); }
 .bbox-count { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; padding: 1px 6px; border-radius: 6px; background: var(--secondary); color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
 .bbox-editor .bbox-layer-card {
-    --bbox-kind: #3b82f6;
     background: var(--card);
     border-color: var(--border);
     border-radius: 10px;
@@ -26,14 +25,17 @@
     box-shadow: 0 1px 3px #00000005;
     transition: border-color .15s, box-shadow .15s;
 }
-.bbox-editor .bbox-layer-card[data-kind="character"] { --bbox-kind: #a855f7; }
-.bbox-editor .bbox-layer-card[data-kind="text"] { --bbox-kind: #f97316; }
 .bbox-editor .bbox-layer-card:hover { border-color: color-mix(in srgb, var(--foreground) 25%, var(--border)); }
 .bbox-editor .bbox-layer-card[data-selected="true"] {
     border-color: var(--bbox-kind);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--bbox-kind) 14%, transparent);
 }
-.bbox-layer-number { background: color-mix(in srgb, var(--bbox-kind) 13%, var(--card)); color: color-mix(in srgb, var(--bbox-kind) 75%, var(--foreground)); }
+.bbox-editor [data-kind="object"] { --bbox-kind: #0071e3; --bbox-ink: #fff; }
+.bbox-editor [data-kind="character"] { --bbox-kind: #34c759; --bbox-ink: #1d1d1f; }
+.bbox-editor [data-kind="text"] { --bbox-kind: #ff9f0a; --bbox-ink: #1d1d1f; }
+.bbox-layer-number, .bbox-box-number { background: var(--bbox-kind); color: var(--bbox-ink); }
+.bbox-box-number { display: grid; height: 100%; place-items: center; font-weight: 600; line-height: 1; }
+.bbox-box-outline { stroke: var(--bbox-kind); fill: color-mix(in oklab, var(--bbox-kind) 14%, transparent); }
 .bbox-editor .bbox-toolbar { background: var(--card); border-color: var(--border); border-radius: 10px; box-shadow: 0 1px 3px #00000005; }
 .bbox-toolbar > span, .bbox-toolbar > label { color: var(--muted-foreground); }
 .bbox-editor .bbox-viewport {
@@ -68,9 +70,7 @@
 .bbox-json-preview textarea { display: block; width: 100%; max-width: 100%; margin-top: 6px; border: 1px solid var(--border); border-radius: 7px; padding: 8px; background: var(--muted); color: var(--foreground); font: 10px/1.6 ui-monospace, monospace; resize: vertical; max-height: 260px; }
 
 .bbox-add-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; }
-.bbox-editor .bbox-add-button { --bbox-kind: #3b82f6; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; border-radius: 7px; border-color: var(--border); background: var(--card); color: var(--foreground); font-size: 12px; box-shadow: none; }
-.bbox-editor .bbox-add-button[data-kind="character"] { --bbox-kind: #a855f7; }
-.bbox-editor .bbox-add-button[data-kind="text"] { --bbox-kind: #f97316; }
+.bbox-editor .bbox-add-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; border-radius: 7px; border-color: var(--border); background: var(--card); color: var(--foreground); font-size: 12px; box-shadow: none; }
 .bbox-add-button .ant-btn-icon { display: inline-flex; color: color-mix(in srgb, var(--bbox-kind) 80%, var(--foreground)); }
 .bbox-editor .bbox-add-button:hover { border-color: var(--bbox-kind); color: var(--foreground); background: color-mix(in srgb, var(--bbox-kind) 9%, var(--card)); }
 

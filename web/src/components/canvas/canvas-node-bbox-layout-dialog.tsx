@@ -561,7 +561,7 @@ export function CanvasNodeBBoxLayoutDialog({
                                 >
                                     <div className="mb-2 flex flex-wrap items-center gap-1">
                                         <span className="bbox-layer-number inline-flex h-6 min-w-7 shrink-0 items-center justify-center rounded px-1 text-xs font-bold" aria-label={`Layer ${index + 1}`}>
-                                            #{index + 1}
+                                            {index + 1}
                                         </span>
                                         <Tooltip title={t(`canvas.bboxEditor.kind${item.kind === "object" ? "Object" : item.kind === "character" ? "Character" : "Text"}`)}>
                                             <Select
@@ -793,18 +793,23 @@ export function CanvasNodeBBoxLayoutDialog({
                                         const scale = Math.max(viewport.imageScale, 0.001);
                                         const clipId = `bbox-clip-${item.id.replace(/[^\w-]/g, "-")}`;
                                         return (
-                                            <g key={item.id} data-bbox-canvas-id={item.id} onPointerDown={(event) => begin(event, item.id)} className={item.locked || preview ? "" : "cursor-move"}>
+                                            <g key={item.id} data-kind={item.kind} data-bbox-canvas-id={item.id} onPointerDown={(event) => begin(event, item.id)} className={item.locked || preview ? "" : "cursor-move"}>
                                                 <title>{`#${index + 1} ${item.kind}${item.locked ? " · locked" : ""}\n${item.caption}${item.kind === "text" ? `\n${item.text ?? ""}` : ""}`}</title>
                                                 <rect
                                                     x={item.x1}
                                                     y={item.y1}
                                                     width={boxWidth}
                                                     height={boxHeight}
-                                                    fill={item.kind === "text" ? "rgba(234,88,12,.12)" : item.kind === "character" ? "rgba(147,51,234,.12)" : "rgba(37,99,235,.12)"}
-                                                    stroke={selected.includes(item.id) && !preview ? "#0ea5e9" : item.kind === "text" ? "#ea580c" : item.kind === "character" ? "#9333ea" : "#2563eb"}
+                                                    rx={Math.min(3 / scale, boxWidth / 2, boxHeight / 2)}
+                                                    className="bbox-box-outline"
                                                     strokeWidth={2}
                                                     vectorEffect="non-scaling-stroke"
                                                 />
+                                                <foreignObject x={item.x1} y={item.y1 - 20 / scale} width={Math.max(20, String(index + 1).length * 8 + 12) / scale} height={20 / scale}>
+                                                    <span className="bbox-box-number" style={{fontSize: 11 / scale, borderRadius: `${6 / scale}px ${6 / scale}px 0 0`}}>
+                                                        {index + 1}
+                                                    </span>
+                                                </foreignObject>
                                                 <foreignObject x={item.x1} y={item.y1} width={boxWidth} height={boxHeight} clipPath={`url(#${clipId})`} pointerEvents="none">
                                                     <div
                                                         style={{
@@ -820,21 +825,6 @@ export function CanvasNodeBBoxLayoutDialog({
                                                             fontFamily: "Arial, sans-serif",
                                                         }}
                                                     >
-                                                        <div
-                                                            style={{
-                                                                flex: `0 0 ${14 / scale}px`,
-                                                                overflow: "hidden",
-                                                                whiteSpace: "nowrap",
-                                                                textOverflow: "ellipsis",
-                                                                fontSize: `${12 / scale}px`,
-                                                                fontWeight: 700,
-                                                                lineHeight: `${14 / scale}px`,
-                                                                color: item.kind === "text" ? "#c2410c" : item.kind === "character" ? "#7e22ce" : "#1d4ed8",
-                                                            }}
-                                                        >
-                                                            #{index + 1} · {item.kind}
-                                                            {item.locked ? " · 🔒" : ""}
-                                                        </div>
                                                         {item.kind === "text" ? (
                                                             <div style={{ minHeight: 0, flex: 1, overflow: "hidden", fontSize: `${14 / scale}px`, lineHeight: 1.2, fontWeight: 600, color: "#111827", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                                                                 {item.text}
@@ -869,16 +859,14 @@ export function CanvasNodeBBoxLayoutDialog({
                                     ) : null}
                                     {/* Selected boxes capture their entire area above overlapping content. */}
                                     {!preview ? layout.items.filter((item) => selected.includes(item.id) && !item.hidden).map((item) => (
-                                        <g key={`selection-${item.id}`} data-bbox-canvas-id={item.id}>
+                                        <g key={`selection-${item.id}`} data-kind={item.kind} data-bbox-canvas-id={item.id}>
                                             <rect
                                                 x={item.x1}
                                                 y={item.y1}
                                                 width={Math.max(1, item.x2 - item.x1)}
                                                 height={Math.max(1, item.y2 - item.y1)}
                                                 fill="none"
-                                                stroke="#0ea5e9"
-                                                strokeWidth={2}
-                                                vectorEffect="non-scaling-stroke"
+                                                stroke="none"
                                                 pointerEvents="all"
                                                 className={item.locked ? "" : "cursor-move"}
                                                 onPointerDown={(event) => begin(event, item.id)}
@@ -893,7 +881,7 @@ export function CanvasNodeBBoxLayoutDialog({
                                                         cy={y}
                                                         r={5 / Math.max(viewport.imageScale, 0.001)}
                                                         fill="white"
-                                                        stroke="#0284c7"
+                                                        stroke="var(--bbox-kind)"
                                                         strokeWidth={2}
                                                         vectorEffect="non-scaling-stroke"
                                                         style={{ cursor: `${handle}-resize` }}

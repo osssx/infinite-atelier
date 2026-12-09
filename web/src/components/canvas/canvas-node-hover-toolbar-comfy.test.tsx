@@ -2,6 +2,7 @@ import { createElement, type ComponentProps, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { CanvasNodeHoverToolbar } from "./canvas-node-hover-toolbar";
+import { readImageQuickToolsConfig } from "./canvas-image-toolbar-tools";
 import type { CanvasNodeData } from "@/types/canvas";
 import {setCanvasComfyExecutionScope,setCanvasComfyExecution}
  from "@/features/comfy-workflow/canvas-execution-visual";
@@ -47,6 +48,15 @@ function render(node:CanvasNodeData,comfyExecuteDisabled=false,theme:"light"|"da
     };
     return renderToStaticMarkup(createElement(CanvasNodeHoverToolbar,props));
 }
+describe("Image toolbar preferences",()=>{
+    it("restores saved layout editor visibility in both directions",()=>{
+        for (const ids of [["info","bboxLayout"],["info"]]) {
+            const saved=JSON.stringify({ids,showLabels:true});
+            expect(readImageQuickToolsConfig(JSON.parse(saved))).toEqual({ids,showLabels:true});
+        }
+    });
+});
+
 describe("ComfyUI workflow selected-node toolbar",()=>{
     it("shows a direct Execute action without opening the inspector",()=>{
         const html=render(workflow());

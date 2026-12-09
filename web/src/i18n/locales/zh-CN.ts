@@ -470,7 +470,7 @@ export default {
             empty: "没有资产",
         },
         imageTools: {
-            bboxLayout: "BBox 编辑器",
+            bboxLayout: "布局编辑器",
             copyPrompt: "复制提示词",
             copyPromptTitle: "复制生成该图片的提示词",
             reversePrompt: "反推提示词",

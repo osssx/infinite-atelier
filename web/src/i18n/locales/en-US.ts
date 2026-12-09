@@ -470,7 +470,7 @@ export default {
             empty: "No assets",
         },
         imageTools: {
-            bboxLayout: "BBox editor",
+            bboxLayout: "Layout editor",
             copyPrompt: "Copy prompt",
             copyPromptTitle: "Copy the prompt used to generate this image",
             reversePrompt: "Reverse prompt",
